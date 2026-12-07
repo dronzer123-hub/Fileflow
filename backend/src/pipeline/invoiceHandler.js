@@ -1,4 +1,4 @@
-import { getFilePath } from "../services/storage.service.js";
+import { withLocalFile } from "../services/storage.service.js";
 import { recordEvent } from "../services/event.service.js";
 import { PermanentJobError } from "../utils/jobErrors.js";
 import { getFieldRegistry } from "./fieldRegistry.js";
@@ -20,22 +20,24 @@ const timed = async (step) => {
 };
 
 export const handleInvoice = async ({ job, log }) => {
-    // With local storage this is the stored file. (With cloud storage this becomes a
-    // temporary downloaded copy; see the storage notes.)
-    const filePath = await getFilePath(job.storagePath);
     const registry = await getFieldRegistry();
 
     // Stage 1: get text out of the file (PDF text, or OCR for scans and photos).
+    // withLocalFile hands us a real file on disk: the stored file itself with local storage,
+    // or a temporary download from the bucket that is deleted as soon as this step ends
+    // (whether it succeeded or threw).
     // jobId names the OCR temp folder; attempt decides how an OCR timeout is treated
     // (temporary on the first attempt, permanent afterwards).
     const [extracted, extractMs] = await timed(() =>
-        extractContent({
-            filePath,
-            mimeType: job.mimeType,
-            jobId: String(job._id),
-            attempt: job.attempts,
-            log,
-        })
+        withLocalFile(job.storagePath, (filePath) =>
+            extractContent({
+                filePath,
+                mimeType: job.mimeType,
+                jobId: String(job._id),
+                attempt: job.attempts,
+                log,
+            })
+        )
     );
 
     const text = extracted.text ?? "";
@@ -94,19 +96,20 @@ export const handleInvoice = async ({ job, log }) => {
         registry,
     });
 
-    // Which page each core field came from, so a scan's quality scales only the fields read from it
+    // For scans and photos, which page each core field was read from decides how much to trust it:
+    // a value read from a poorly recognised page counts for less than one from a clean page.
     const fieldPages = extracted.ocr
         ? fieldPagesFromLines({ core: parsed.core, pages: extracted.pages })
         : {};
 
-    const { confidence, needsReview, reasons, fieldConfidence } = computeConfidence({
+    const { confidence, needsReview, fieldConfidence } = computeConfidence({
         fieldConfidence: normalized.fieldConfidence,
         ocr: extracted.ocr,
         fieldPages,
         validationErrors,
     });
 
-    log.debug({ confidence, needsReview, reasons }, "Invoice stages finished");
+    log.debug({ confidence, needsReview, errors: validationErrors.length }, "Invoice stages finished");
 
     return {
         ...normalized.fields, // invoiceNumber, invoiceDate, vendorName, totalAmount, currency
@@ -115,7 +118,7 @@ export const handleInvoice = async ({ job, log }) => {
         extractionMethod: extracted.method,
         parserUsed: parsed.parserUsed,
         confidence,
-        fieldConfidence, // the SCALED values from computeConfidence, not normalized.fieldConfidence
+        fieldConfidence, // already scaled by OCR quality
         rawText: text,
         ocrInfo: extracted.ocr
             ? {

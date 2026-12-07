@@ -7,6 +7,7 @@ import jobRoutes from "./routes/job.routes.js";
 import reviewRoutes from "./routes/review.routes.js";
 import { notFound } from "./middleware/notFound.js";
 import { errorHandler } from "./middleware/errorHandler.js";
+import fieldRoutes from "./routes/field.routes.js";
 
 
 
@@ -29,6 +30,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/jobs", jobRoutes);
 app.use("/api/jobs", reviewRoutes);
+app.use("/api/fields", fieldRoutes);
 
 //routes
 
