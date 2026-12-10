@@ -2,12 +2,6 @@ import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
-import {
-    DeleteObjectCommand,
-    GetObjectCommand,
-    PutObjectCommand,
-    S3Client,
-} from "@aws-sdk/client-s3";
 import { storageConfig } from "../config/storage.js";
 import { ApiError } from "../utils/ApiError.js";
 import { logger } from "../utils/logger.js";
@@ -22,13 +16,20 @@ import { logger } from "../utils/logger.js";
  *   s3    -> the object key inside the bucket
  * so nothing outside this file changes when you switch.
  *
+ *   UPLOAD_DIR                 -> folder where multer writes uploads (used by middleware/upload.js)
  *   saveFile(multerFile)       -> { storedName, storagePath, sizeBytes }   (API, after upload)
  *   getFileStream(storagePath) -> Readable                                  (API, download route)
  *   deleteFile(storagePath)    -> true                                      (API, delete / cleanup)
+ *   fileExists(storagePath)    -> true / false
  *   withLocalFile(path, work)  -> runs work(localPath), cleans up           (WORKER, before extraction)
+ *   getFilePath(storagePath)   -> local path (local driver only)
  */
 
 const { isRemote, uploadDir, downloadDir, remote } = storageConfig;
+
+// Where multer saves the uploaded file first (an absolute path). Both drivers use it:
+// with "s3" it is only a temporary landing place before the upload to the bucket.
+export const UPLOAD_DIR = uploadDir;
 
 // ---------------------------------------------------------------- helpers
 // A storagePath comes from our own database, but it still becomes part of a file path or a key:
@@ -46,11 +47,14 @@ const isMissingObject = (error) =>
     error?.name === "NoSuchKey" || error?.name === "NotFound" || error?.$metadata?.httpStatusCode === 404;
 const isMissingFile = (error) => error?.code === "ENOENT";
 
-// ---------------------------------------------------------------- bucket client (created only when needed)
+// ---------------------------------------------------------------- bucket client (loaded only when needed)
+// The AWS package is imported on first use, so with STORAGE_DRIVER=local it does not even have to be installed.
+let sdk = null;
 let client = null;
-const getClient = () => {
+const getClient = async () => {
     if (!client) {
-        client = new S3Client({
+        sdk = await import("@aws-sdk/client-s3");
+        client = new sdk.S3Client({
             region: remote.region,
             endpoint: remote.endpoint,
             credentials: { accessKeyId: remote.accessKeyId, secretAccessKey: remote.secretAccessKey },
@@ -62,6 +66,10 @@ const getClient = () => {
         });
     }
     return client;
+};
+const send = async (makeCommand) => {
+    const bucketClient = await getClient();
+    return bucketClient.send(makeCommand(sdk));
 };
 
 // ---------------------------------------------------------------- saveFile
@@ -83,7 +91,7 @@ export const saveFile = async (file) => {
     const localPath = file.path ?? path.join(uploadDir, storedName);
     try {
         const { size } = await fsp.stat(localPath);
-        await getClient().send(
+        await send(({ PutObjectCommand }) =>
             new PutObjectCommand({
                 Bucket: remote.bucket,
                 Key: storedName,
@@ -119,10 +127,39 @@ export const getFileStream = async (storagePath) => {
     }
 
     try {
-        const response = await getClient().send(new GetObjectCommand({ Bucket: remote.bucket, Key: name }));
+        const response = await send(({ GetObjectCommand }) => new GetObjectCommand({ Bucket: remote.bucket, Key: name }));
         return response.Body; // a Node Readable
     } catch (error) {
         if (isMissingObject(error)) throw notFound();
+        throw error;
+    }
+};
+
+// ---------------------------------------------------------------- fileExists
+/** true if the stored file is there. Never throws for "not found". */
+export const fileExists = async (storagePath) => {
+    let name;
+    try {
+        name = assertSafe(storagePath);
+    } catch {
+        return false;
+    }
+
+    if (!isRemote) {
+        try {
+            await fsp.access(path.join(uploadDir, name), fs.constants.R_OK);
+            return true;
+        } catch (error) {
+            if (isMissingFile(error)) return false;
+            throw error;
+        }
+    }
+
+    try {
+        await send(({ HeadObjectCommand }) => new HeadObjectCommand({ Bucket: remote.bucket, Key: name }));
+        return true;
+    } catch (error) {
+        if (isMissingObject(error)) return false;
         throw error;
     }
 };
@@ -143,7 +180,7 @@ export const deleteFile = async (storagePath) => {
     }
 
     try {
-        await getClient().send(new DeleteObjectCommand({ Bucket: remote.bucket, Key: name }));
+        await send(({ DeleteObjectCommand }) => new DeleteObjectCommand({ Bucket: remote.bucket, Key: name }));
     } catch (error) {
         if (!isMissingObject(error)) throw error;
     }
@@ -188,7 +225,7 @@ export const withLocalFile = async (storagePath, work) => {
 };
 
 /**
- * Old name kept so existing code keeps working. It only works with the local driver:
+ * Local path of a stored file. Only works with the local driver:
  * with a bucket there is no path to give back, use withLocalFile instead.
  */
 export const getFilePath = (storagePath) => {

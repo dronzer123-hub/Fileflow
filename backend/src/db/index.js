@@ -1,3 +1,4 @@
+
 import mongoose from "mongoose"
 import { DB_NAME } from "../constants.js"
 
@@ -22,4 +23,14 @@ const connectDB = async () => {
   }
 }
 
-export default connectDB
+const disconnectDB = async () => {
+  try {
+    await mongoose.disconnect()
+    console.log("MongoDB disconnected successfully.")
+  } catch (error) {
+    console.log("MONGODB disconnection error:", error.message)
+    throw error
+  }
+}
+
+export { connectDB, disconnectDB }

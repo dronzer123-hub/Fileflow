@@ -1,6 +1,6 @@
 import "dotenv/config"; // must be first: every file imported below can then read the .env values
 import { app } from "./app.js";
-import { connectDB, disconnectDB } from "./config/db.js";
+import { connectDB, disconnectDB } from "./db/index.js";
 import { describeStorage } from "./services/storage.service.js";
 import { logger } from "./utils/logger.js";
 

@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { authenticate, authorize } from "../middleware/auth.js";
+import { authenticate, authorizeRoles } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
 import {
     createFieldSchema,
@@ -21,7 +21,7 @@ const router = Router();
 // Every route needs a logged-in user
 router.use(authenticate);
 
-const adminOnly = authorize("admin");
+const adminOnly = authorizeRoles("admin");
 
 // ---- any logged-in user: the review form reads the registry
 router.get("/", validate(listFieldsQuerySchema, "query"), listFields);

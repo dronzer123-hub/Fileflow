@@ -1,6 +1,6 @@
 import "dotenv/config"; // must be first, so settings are loaded before anything reads them
 import { Worker, UnrecoverableError } from "bullmq";
-import { connectDB, disconnectDB } from "./config/db.js";
+import { connectDB, disconnectDB } from "./db/index.js";
 import { redisConnection } from "./config/redis.js";
 import { QUEUE_NAME } from "./config/queue.js";
 import { Job } from "./models/Job.js";
@@ -134,8 +134,7 @@ const shutdown = async (reason, { fatal = false } = {}) => {
         // If you made it a real connection object, close it here.
         if (typeof redisConnection?.quit === "function") await redisConnection.quit();
     });
-    await step("database", () => disconnectDB());
-
+    await step("database", () => mongoose.disconnect());
     const code = fatal || failed ? 1 : 0;
     logger.info({ code }, "Worker stopped");
     process.exit(code);
