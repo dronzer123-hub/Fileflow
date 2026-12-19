@@ -1,0 +1,25 @@
+services:
+  mongo:
+    image: mongo:7
+    container_name: fileflow-mongo
+    restart: unless-stopped
+    ports: ["27017:27017"]
+    volumes: [mongo-data:/data/db]
+
+  redis:
+    image: redis:7-alpine
+    container_name: fileflow-redis
+    restart: unless-stopped
+    # appendonly: queued jobs survive a Redis restart. noeviction: Redis never deletes queue data when full.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports: ["6379:6379"]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  mongo-data:
+  redis-data:

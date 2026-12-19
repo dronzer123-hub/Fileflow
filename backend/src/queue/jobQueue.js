@@ -1,57 +1,98 @@
 import { Queue } from "bullmq";
-import { redisConnection } from "../config/redis.js";
-import { QUEUE_NAME, DEFAULT_JOB_OPTIONS } from "../config/queue.js";
+import { producerConnection } from "../config/redis.js";
+import { QUEUE_NAME, QUEUE_TIMEOUT_MS, defaultJobOptions } from "../config/queue.js";
 import { logger } from "../utils/logger.js";
 
-const ENQUEUE_TIMEOUT_MS = Number(process.env.ENQUEUE_TIMEOUT_MS) || 5000;
+/*
+ * The producer side of the queue: the API only ADDS messages here; the worker (a separate process)
+ * reads them. The message holds just the job id and type: the worker loads everything else from MongoDB.
+ */
 
-export const fileQueue = new Queue(QUEUE_NAME, {
-    connection: redisConnection,
-    defaultJobOptions: DEFAULT_JOB_OPTIONS,
-});
+let queue = null;
 
-// Without a listener, a Redis connection error would crash the whole API
-fileQueue.on("error", (error) => {
-    logger.error({ err: error }, "Queue connection error");
-});
+const getQueue = () => {
+    if (!queue) {
+        queue = new Queue(QUEUE_NAME, { connection: producerConnection, defaultJobOptions });
+        // Without this listener a Redis outage would crash the API with "unhandled error event"
+        queue.on("error", (error) => {
+            logger.warn({ err: { message: error.message, code: error.code } }, "Redis queue connection problem");
+        });
+    }
+    return queue;
+};
 
-// If Redis is down, queue commands wait for it to come back. Give up after a few
-// seconds so an upload fails cleanly instead of hanging.
-const withTimeout = (promise) => {
+// BullMQ waits forever for a Redis that is down, so every wait here gets a time limit
+const withTimeout = (promise, message) => {
+    promise = Promise.resolve(promise);
+    promise.catch(() => {}); // if the timeout wins, a later failure of this promise must not become "unhandled"
     let timer;
     const timeout = new Promise((_, reject) => {
-        timer = setTimeout(
-            () => reject(new Error("The queue is not responding. Is Redis running?")),
-            ENQUEUE_TIMEOUT_MS
-        );
+        timer = setTimeout(() => reject(new Error(message)), QUEUE_TIMEOUT_MS);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 };
 
+const UNAVAILABLE = "The job queue (Redis) is not reachable.";
+
+// Whatever went wrong (timeout, refused connection, dropped stream), callers get ONE clear error
+const unavailable = (cause) => Object.assign(new Error(UNAVAILABLE, { cause }), { code: "QUEUE_UNAVAILABLE" });
+
+// A live check. waitUntilReady() would say "ready" forever once Redis has been reached once, even after it
+// has gone down. isPaused() is a real (cheap) Redis command: it is answered only if Redis is there right now,
+// fails at once when the connection dropped, and on a cold start waits for the first connection (time-limited).
+const ensureReady = (q) => withTimeout(q.isPaused(), UNAVAILABLE);
+
 /**
- * Puts a job on the queue. The message holds only ids: the worker loads
- * everything else from MongoDB, which stays the source of truth.
- * Returns the queue job (its id is what the Job document stores as queueJobId).
+ * Adds a job to the queue and returns the BullMQ job (its `.id` is stored on the Job document).
+ * The queue job id IS the MongoDB job id, so the same job can never be waiting twice.
+ * Rejects quickly (within QUEUE_TIMEOUT_MS) with code "QUEUE_UNAVAILABLE" when Redis is down:
+ * the caller marks the job failed.
  */
 export const addProcessingJob = async (jobId, jobType) => {
-    const id = String(jobId); // the Mongo id doubles as the queue id, which prevents duplicates
+    const id = String(jobId);
+    const q = getQueue();
 
-    const existing = await withTimeout(fileQueue.getJob(id));
-    if (existing) {
-        const state = await withTimeout(existing.getState());
+    try {
+        // Check Redis BEFORE adding: a timed-out add could still succeed later, when Redis returns,
+        // and the job would run although the API already told the user it failed.
+        await ensureReady(q);
 
-        if (state === "completed" || state === "failed") {
-            // A finished entry with the same id would make BullMQ silently ignore the new one
-            // (this is the retry case), so clear it first.
-            await withTimeout(existing.remove());
-        } else {
-            return existing; // already waiting, delayed or running: do not add a duplicate
+        const existing = await withTimeout(q.getJob(id), UNAVAILABLE);
+        if (existing) {
+            const state = await withTimeout(existing.getState(), UNAVAILABLE);
+            if (state === "failed" || state === "completed") {
+                // A finished job with this id is still kept as history, and BullMQ ignores an add with an id
+                // that exists: a "Retry" would silently do nothing. Remove the old entry so the retry runs.
+                await withTimeout(existing.remove(), UNAVAILABLE);
+            } else {
+                return existing; // already waiting, delayed or running: nothing to add
+            }
         }
-    }
 
-    return withTimeout(fileQueue.add(jobType, { jobId: id, jobType }, { jobId: id }));
+        return await withTimeout(q.add(jobType, { jobId: id, jobType }, { jobId: id }), UNAVAILABLE);
+    } catch (error) {
+        throw unavailable(error);
+    }
 };
 
+/** true when Redis answers right now (for the health check) */
+export const isQueueReady = async () => {
+    try {
+        await ensureReady(getQueue());
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+/** Closes the queue connection on shutdown. Safe to call more than once. */
 export const closeQueue = async () => {
-    await fileQueue.close();
+    if (!queue) return;
+    const closing = queue;
+    queue = null;
+    try {
+        await closing.close();
+    } catch (error) {
+        logger.warn({ err: { message: error.message } }, "Could not close the queue cleanly");
+    }
 };

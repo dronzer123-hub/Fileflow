@@ -1,27 +1,29 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
-import { validate } from "../middleware/validate.js";
+import { rateLimit } from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
+import { validate } from "../middleware/validate.js";
 import { registerSchema, loginSchema } from "../validators/auth.schema.js";
 import { register, login, me, refresh, logout } from "../controllers/auth.controller.js";
 
 const router = Router();
 
-// Stricter than the app-wide limit: slows down password guessing and mass sign-ups
+// Guessing passwords and mass sign-ups are the classic attacks on these routes: limit them per IP.
+// AUTH_RATE_LIMIT is how many attempts one IP gets per 15 minutes (default 30).
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 20, // requests per IP per window
+    windowMs: 15 * 60 * 1000,
+    max: Number(process.env.AUTH_RATE_LIMIT) || 30,
     standardHeaders: true,
     legacyHeaders: false,
-    message: { success: false, message: "Too many attempts. Please try again later." },
+    message: { success: false, message: "Too many attempts. Please wait a few minutes and try again." },
 });
 
-router.post("/register", authLimiter, validate(registerSchema), register);
-router.post("/login", authLimiter, validate(loginSchema), login);
+// Mounted at /api/auth in app.js, so these are:
+//   POST /api/auth/register   POST /api/auth/login   POST /api/auth/refresh
+//   GET  /api/auth/me         POST /api/auth/logout
+router.post("/register", authLimiter, validate(registerSchema, "body"), register);
+router.post("/login", authLimiter, validate(loginSchema, "body"), login);
+router.post("/refresh", authLimiter, refresh); // no access token needed: it reads the httpOnly cookie
 router.get("/me", authenticate, me);
-
-// Optional: refresh-token flow
-router.post("/refresh", authLimiter, refresh);
 router.post("/logout", authenticate, logout);
 
 export default router;

@@ -134,7 +134,7 @@ const shutdown = async (reason, { fatal = false } = {}) => {
         // If you made it a real connection object, close it here.
         if (typeof redisConnection?.quit === "function") await redisConnection.quit();
     });
-    await step("database", () => mongoose.disconnect());
+    await step("database", () => disconnectDB());
     const code = fatal || failed ? 1 : 0;
     logger.info({ code }, "Worker stopped");
     process.exit(code);
