@@ -22,12 +22,12 @@ const getQueue = () => {
 };
 
 // BullMQ waits forever for a Redis that is down, so every wait here gets a time limit
-const withTimeout = (promise, message) => {
+const withTimeout = (promise, message, ms = QUEUE_TIMEOUT_MS) => {
     promise = Promise.resolve(promise);
     promise.catch(() => {}); // if the timeout wins, a later failure of this promise must not become "unhandled"
     let timer;
     const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(message)), QUEUE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(new Error(message)), ms);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 };
@@ -70,6 +70,28 @@ export const addProcessingJob = async (jobId, jobType) => {
         }
 
         return await withTimeout(q.add(jobType, { jobId: id, jobType }, { jobId: id }), UNAVAILABLE);
+    } catch (error) {
+        throw unavailable(error);
+    }
+};
+
+/**
+ * Adds MANY new jobs in one Redis round trip (BullMQ addBulk).
+ * jobs: [{ id, jobType }]. Ids must be new (fresh Mongo ids), so no "already exists" checks are needed.
+ * Returns the BullMQ jobs in the same order. Rejects with code "QUEUE_UNAVAILABLE" when Redis is down.
+ */
+export const addProcessingJobs = async (jobs) => {
+    if (jobs.length === 0) return [];
+    const q = getQueue();
+    try {
+        await ensureReady(q);
+        const entries = jobs.map(({ id, jobType }) => ({
+            name: jobType,
+            data: { jobId: String(id), jobType },
+            opts: { jobId: String(id) },
+        }));
+        // Bigger limit than a single add: a few thousand entries take a moment
+        return await withTimeout(q.addBulk(entries), UNAVAILABLE, QUEUE_TIMEOUT_MS * 4);
     } catch (error) {
         throw unavailable(error);
     }

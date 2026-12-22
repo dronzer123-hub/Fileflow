@@ -1,0 +1,94 @@
+import { EMPTY_VALUE, REQUIRED_CORE_FIELDS } from "./constants.js";
+
+/* Pure helpers for the review form, kept out of the component so they are easy to test. */
+
+export const slugifyKey = (label) =>
+    String(label ?? "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "_")
+        .replace(/^_+|_+$/g, "")
+        .slice(0, 60);
+
+const dateInputValue = (value) => {
+    if (!value) return "";
+    const text = String(value);
+    return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+};
+
+/** The form's starting values, taken from the saved ExtractionResult. */
+export function initialForm(result) {
+    const r = result ?? {};
+    return {
+        core: {
+            invoiceNumber: r.invoiceNumber ?? "",
+            invoiceDate: dateInputValue(r.invoiceDate),
+            vendorName: r.vendorName ?? "",
+            totalAmount: r.totalAmount === null || r.totalAmount === undefined ? "" : String(r.totalAmount),
+            currency: r.currency ?? "",
+        },
+        extras: (r.extraFields ?? []).map((f, i) => ({
+            rowId: `e${i}`,
+            key: f.key,
+            label: f.label ?? f.key,
+            value: f.value ?? "",
+            original: f.value ?? "",
+            valueType: f.valueType ?? "text",
+            confidence: f.confidence,
+            edited: Boolean(f.edited),
+            isNew: false,
+            removed: false,
+        })),
+    };
+}
+
+/** Returns { fieldKey: "message" } (empty object when everything is fine). Extra rows are keyed `extra:<rowId>`. */
+export function validateForm({ core, extras }) {
+    const errors = {};
+    for (const key of REQUIRED_CORE_FIELDS) {
+        if (!String(core[key] ?? "").trim()) errors[key] = "This field is required.";
+    }
+    if (!errors.invoiceDate && !/^\d{4}-\d{2}-\d{2}$/.test(core.invoiceDate)) errors.invoiceDate = "Enter a valid date.";
+    if (!errors.totalAmount) {
+        const n = Number(core.totalAmount);
+        if (!Number.isFinite(n)) errors.totalAmount = "Enter a number, like 1234.50.";
+        else if (n < 0) errors.totalAmount = "The total cannot be negative.";
+    }
+    if (core.currency && !/^[A-Za-z]{3}$/.test(core.currency.trim())) errors.currency = "Use a 3-letter code, like USD.";
+    for (const row of extras) {
+        if (row.removed) continue;
+        if (!String(row.value).trim()) errors[`extra:${row.rowId}`] = "Enter a value, or remove this field.";
+        else if (row.valueType === "number" && !Number.isFinite(Number(row.value))) errors[`extra:${row.rowId}`] = "Enter a number.";
+    }
+    return errors;
+}
+
+/** Builds the body for PUT /jobs/:id/review: only changed extra fields are sent, so untouched ones are not marked "edited". */
+export function buildReviewBody({ core, extras }) {
+    const fields = {
+        invoiceNumber: core.invoiceNumber.trim(),
+        invoiceDate: core.invoiceDate,
+        totalAmount: Number(core.totalAmount),
+    };
+    if (core.vendorName.trim()) fields.vendorName = core.vendorName.trim();
+    if (core.currency.trim()) fields.currency = core.currency.trim().toUpperCase();
+
+    const set = extras.filter((r) => !r.removed && (r.isNew || String(r.value) !== String(r.original))).map((r) => ({ key: r.key, label: r.label, value: String(r.value).trim() }));
+    const remove = extras.filter((r) => r.removed && !r.isNew).map((r) => r.key);
+
+    const body = { fields };
+    if (set.length || remove.length) body.extraFields = { set, remove };
+    return body;
+}
+
+/** Any validation message from the result (strings or { field, message }) as plain text lines. */
+export function validationLines(result) {
+    return (result?.validationErrors ?? [])
+        .map((e) => (typeof e === "string" ? e : e?.message ? (e.field ? `${e.field}: ${e.message}` : e.message) : null))
+        .filter(Boolean);
+}
+
+export const showValue = (value) => (value === null || value === undefined || value === "" ? EMPTY_VALUE : String(value));
+
+const TYPE_MAP = { text: "text", number: "number", date: "date", currency: "currency", boolean: "boolean", string: "text", integer: "number", decimal: "number" };
+export const valueTypeFor = (dataType) => TYPE_MAP[String(dataType ?? "").toLowerCase()] ?? "text";

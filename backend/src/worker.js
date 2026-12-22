@@ -1,4 +1,5 @@
 import "dotenv/config"; // must be first, so settings are loaded before anything reads them
+import os from "node:os";
 import { Worker, UnrecoverableError } from "bullmq";
 import { connectDB, disconnectDB } from "./db/index.js";
 import { redisConnection } from "./config/redis.js";
@@ -10,7 +11,10 @@ import { shutdownOcrEngine } from "./pipeline/ocr/ocrEngine.js";
 import { logger } from "./utils/logger.js";
 import { sweepStaleTempDirs } from "./utils/tempFiles.js";
 
-const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY) || 1;
+// Jobs processed at the same time by THIS worker process. Text PDFs are light, OCR is heavy:
+// default is half the CPU cores (at least 2, at most 8). Start more worker processes to scale further.
+const DEFAULT_CONCURRENCY = Math.min(8, Math.max(2, Math.floor(os.availableParallelism() / 2)));
+const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY) || DEFAULT_CONCURRENCY;
 const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 60000; // normal stop: let running jobs finish
 const FATAL_SHUTDOWN_TIMEOUT_MS = 10000; // after a crash: do not wait for anything
 

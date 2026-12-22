@@ -1,7 +1,10 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
-import { uploadSingle } from "../middleware/upload.js";
+import { uploadSingle, uploadBatch, uploadZip } from "../middleware/upload.js";
+import { LIMITS } from "../config/limits.js";
+import { ApiError } from "../utils/ApiError.js";
+import { Job } from "../models/Job.js";
 import { validate } from "../middleware/validate.js";
 import { jobIdParamSchema, listJobsQuerySchema } from "../validators/job.schema.js";
 import {
@@ -12,6 +15,9 @@ import {
     listJobs,
     retryJob,
     uploadFile,
+    uploadBatchFiles,
+    uploadZipArchive,
+    getBatch,
 } from "../controllers/job.controller.js";
 
 const router = Router();
@@ -20,9 +26,9 @@ const router = Router();
 router.use(authenticate);
 
 // Per-user limits (not per IP): the expensive routes are the ones that start OCR work
-const perUser = (max, message) =>
+const perUser = (max, message, windowMin = 15) =>
     rateLimit({
-        windowMs: 15 * 60 * 1000, // 15 minutes
+        windowMs: windowMin * 60 * 1000,
         max,
         standardHeaders: true,
         legacyHeaders: false,
@@ -30,14 +36,34 @@ const perUser = (max, message) =>
         message: { success: false, message },
     });
 
-const uploadLimiter = perUser(20, "Too many uploads. Please wait a few minutes.");
+// Limits are configurable (.env): see config/limits.js. Defaults allow thousands of files per window.
+const uploadLimiter = perUser(LIMITS.singleUploadsPerWindow, "Too many uploads. Please wait a few minutes.", LIMITS.rateWindowMin);
+const batchLimiter = perUser(LIMITS.batchRequestsPerWindow, "Too many batch uploads. Please wait a few minutes.", LIMITS.rateWindowMin);
+
+// Backpressure: when a user already has a huge backlog waiting, ask the client to slow down (429)
+// instead of letting Redis and the disk fill up.
+const backpressure = async (req, res, next) => {
+    try {
+        const waiting = await Job.countDocuments({ owner: req.user._id, status: "queued" });
+        if (waiting >= LIMITS.maxQueuedPerUser) {
+            res.set("Retry-After", "30");
+            return next(new ApiError(429, `You already have ${waiting} files waiting to be processed. Wait for some to finish, then upload more.`));
+        }
+        next();
+    } catch (error) {
+        next(error);
+    }
+};
 const retryLimiter = perUser(30, "Too many retries. Please wait a few minutes.");
 
 const validId = validate(jobIdParamSchema, "params");
 
 // ---- collection routes
 // Order matters: identity -> limit -> save the file -> controller
-router.post("/", uploadLimiter, uploadSingle, uploadFile);
+router.post("/", uploadLimiter, backpressure, uploadSingle, uploadFile);
+router.post("/batch", batchLimiter, backpressure, uploadBatch, uploadBatchFiles);
+router.post("/zip", batchLimiter, backpressure, uploadZip, uploadZipArchive);
+router.get("/batches/:batchId", getBatch);
 router.get("/", validate(listJobsQuerySchema, "query"), listJobs);
 
 // MUST be before "/:id", or Express reads the word "stats" as a job id

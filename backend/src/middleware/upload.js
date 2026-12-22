@@ -5,7 +5,8 @@ import multer from "multer";
 import { ApiError } from "../utils/ApiError.js";
 
 import { UPLOAD_DIR } from "../services/storage.service.js"
-const MAX_FILE_SIZE_MB = Number(process.env.MAX_FILE_SIZE_MB) || 10;
+import { LIMITS } from "../config/limits.js";
+const MAX_FILE_SIZE_MB = LIMITS.maxFileSizeMb;
 
 // Allowed mime types and the extension we will use for each.
 // The extension comes from this table, never from the client's file name.
@@ -51,3 +52,27 @@ const upload = multer({
 // Expects one file in a form-data field named "file"
 export const uploadSingle = upload.single("file");
 export { UPLOAD_DIR, MAX_FILE_SIZE_MB };
+
+// Many files in one request (field name "files"). Unsupported types are NOT refused here: they are
+// reported per file by the ingest step, so one bad file does not cancel the other 99.
+const batchUpload = multer({
+    storage,
+    limits: { fileSize: MAX_FILE_SIZE_MB * 1024 * 1024, files: LIMITS.maxBatchFiles, fields: 10 },
+});
+export const uploadBatch = batchUpload.array("files", LIMITS.maxBatchFiles);
+
+// One ZIP archive (field name "archive")
+const zipStorage = multer.diskStorage({
+    destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+    filename: (req, file, cb) => cb(null, `${crypto.randomUUID()}.zip`),
+});
+const ZIP_MIMES = ["application/zip", "application/x-zip-compressed", "application/octet-stream", "multipart/x-zip"];
+const zipUpload = multer({
+    storage: zipStorage,
+    fileFilter: (req, file, cb) =>
+        ZIP_MIMES.includes(file.mimetype) && /\.zip$/i.test(file.originalname)
+            ? cb(null, true)
+            : cb(ApiError.badRequest("Upload a .zip file.")),
+    limits: { fileSize: LIMITS.zipMaxSizeMb * 1024 * 1024, files: 1, fields: 10 },
+});
+export const uploadZip = zipUpload.single("archive");

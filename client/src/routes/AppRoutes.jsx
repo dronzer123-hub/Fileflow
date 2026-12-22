@@ -1,0 +1,34 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+import ProtectedRoute from "./ProtectedRoute.jsx";
+import PublicRoute from "./PublicRoute.jsx";
+import LoginPage from "../pages/LoginPage.jsx";
+import RegisterPage from "../pages/RegisterPage.jsx";
+import DashboardPage from "../pages/DashboardPage.jsx";
+import UploadPage from "../pages/UploadPage.jsx";
+import JobDetailPage from "../pages/JobDetailPage.jsx";
+import NotFoundPage from "../pages/NotFoundPage.jsx";
+
+/*
+ * The route table.
+ *   public (logged-out only): /login, /register
+ *   protected:                /dashboard, /upload, /jobs/:id  (the review form lives on the job page)
+ */
+export default function AppRoutes() {
+    return (
+        <Routes>
+            <Route element={<PublicRoute />}>
+                <Route path="/login" element={<LoginPage />} />
+                <Route path="/register" element={<RegisterPage />} />
+            </Route>
+
+            <Route element={<ProtectedRoute />}>
+                <Route path="/dashboard" element={<DashboardPage />} />
+                <Route path="/upload" element={<UploadPage />} />
+                <Route path="/jobs/:id" element={<JobDetailPage />} />
+            </Route>
+
+            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="*" element={<NotFoundPage />} />
+        </Routes>
+    );
+}

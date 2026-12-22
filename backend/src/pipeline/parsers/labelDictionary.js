@@ -23,6 +23,9 @@ export const LABELS = {
             "invoice number", "invoice no", "invoice num", "invoice id",
             "tax invoice number", "tax invoice no", "inv no", "inv number",
             "bill number", "bill no",
+            "receipt number", "receipt no", "receipt num", "receipt id",
+            "voucher number", "voucher no", "memo number", "memo no", "cash memo no",
+            "order number", "order no", "document id", "transaction id",
         ],
         weak: [
             "reference", "reference no", "reference number", "ref no", "ref number",
@@ -34,8 +37,10 @@ export const LABELS = {
         strong: [
             "invoice date", "date of invoice", "tax invoice date", "bill date",
             "billing date", "date of issue", "issue date",
+            "receipt date", "date of receipt", "payment date", "date of payment",
+            "transaction date", "voucher date", "order date",
         ],
-        weak: ["date", "dated", "document date", "issued on"],
+        weak: ["date", "dated", "document date", "issued on", "date issued"],
     },
 
     vendorName: {
@@ -55,11 +60,14 @@ export const LABELS = {
             "grand total", "total amount", "invoice total", "invoice amount",
             "total invoice amount", "total invoice value", "total amount payable",
             "total payable", "net payable", "amount payable", "total due",
-            "amount due", "balance due",
+            "amount paid", "total paid", "paid amount", "amount received",
+            "received amount", "total amount paid", "payment amount",
+            "invoice value", "total value", "net amount", "net amount payable",
+            "amount in figures", "total amount due", "amount due", "balance due",
         ],
         // Exact label "total" only. "sub total" is a different label and must not match.
         // Do not add "amount": it is the name of a table column on almost every invoice.
-        weak: ["total", "net total", "total price", "bill amount", "payable"],
+        weak: ["total", "net total", "total price", "bill amount", "payable", "total usd", "total inr", "total eur", "total gbp"],
     },
 
     currency: {
@@ -82,8 +90,12 @@ export const CURRENCY_SYMBOLS = {
     "us$": "USD",
     "\u20AC": "EUR", // euro sign
     "\u00A3": "GBP", // pound sign
+    "rupees": "INR",
+    "rupee": "INR",
+    "\u00A5": "JPY", // yen sign (CNY also uses it; an explicit code wins)
 };
 
 export const CURRENCY_CODES = [
     "INR", "USD", "EUR", "GBP", "AED", "SGD", "AUD", "CAD", "JPY", "CNY", "CHF", "NZD", "SAR", "ZAR",
+    "PKR", "BDT", "LKR", "NPR", "MYR", "HKD", "SEK", "NOK", "DKK", "BRL", "MXN", "KRW", "QAR", "KWD", "OMR", "BHD",
 ];

@@ -1,0 +1,205 @@
+@import "@fontsource-variable/inter";
+@import "tailwindcss";
+
+/* Dark mode is a class on <html> (set before first paint by index.html, toggled by useTheme) */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ------------------------------------------------------------------ design tokens */
+:root {
+    --canvas: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f2f4f7;
+    --line: #e4e7ec;
+    --line-strong: #d0d5dd;
+    --ink: #101828;
+    --ink-2: #344054;
+    --muted: #596273;
+    --faint: #788195;
+    --brand: #4338ca; /* indigo text/icons on light surfaces */
+    --brand-solid: #4f46e5; /* button background */
+    --brand-hover: #4338ca;
+    --brand-soft: #eef2ff;
+    --brand-ink: #3730a3;
+    --danger-soft: #fef3f2;
+    --danger-ink: #b42318;
+    --success-soft: #ecfdf3;
+    --success-ink: #067647;
+    --warning-soft: #fffaeb;
+    --warning-ink: #93370d;
+    --ring: rgb(79 70 229 / 0.35);
+    --sh-card: 0 1px 2px rgb(16 24 40 / 0.05), 0 1px 3px rgb(16 24 40 / 0.04);
+    --sh-pop: 0 12px 32px -8px rgb(16 24 40 / 0.18), 0 2px 6px rgb(16 24 40 / 0.06);
+}
+
+.dark {
+    color-scheme: dark;
+    --canvas: #0b0d12;
+    --surface: #12151c;
+    --surface-2: #181c25;
+    --line: #232834;
+    --line-strong: #323847;
+    --ink: #f2f4f7;
+    --ink-2: #d0d5dd;
+    --muted: #98a2b3;
+    --faint: #7b8598;
+    --brand: #a5b4fc;
+    --brand-solid: #4f46e5;
+    --brand-hover: #5b53f0;
+    --brand-soft: #1c1f3f;
+    --brand-ink: #c7d2fe;
+    --danger-soft: #2a1414;
+    --danger-ink: #fda29b;
+    --success-soft: #0f2a1e;
+    --success-ink: #6ce9a6;
+    --warning-soft: #2b2110;
+    --warning-ink: #fec84b;
+    --ring: rgb(129 140 248 / 0.5);
+    --sh-card: 0 1px 0 rgb(255 255 255 / 0.03) inset, 0 1px 2px rgb(0 0 0 / 0.4);
+    --sh-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6);
+}
+
+/* Tokens become utilities: bg-canvas, bg-surface, text-ink, text-muted, border-line, bg-brand-solid ... */
+@theme inline {
+    --color-canvas: var(--canvas);
+    --color-surface: var(--surface);
+    --color-surface-2: var(--surface-2);
+    --color-line: var(--line);
+    --color-line-strong: var(--line-strong);
+    --color-ink: var(--ink);
+    --color-ink-2: var(--ink-2);
+    --color-muted: var(--muted);
+    --color-faint: var(--faint);
+    --color-brand: var(--brand);
+    --color-brand-solid: var(--brand-solid);
+    --color-brand-hover: var(--brand-hover);
+    --color-brand-soft: var(--brand-soft);
+    --color-brand-ink: var(--brand-ink);
+    --color-danger-soft: var(--danger-soft);
+    --color-danger-ink: var(--danger-ink);
+    --color-success-soft: var(--success-soft);
+    --color-success-ink: var(--success-ink);
+    --color-warning-soft: var(--warning-soft);
+    --color-warning-ink: var(--warning-ink);
+    --shadow-card: var(--sh-card);
+    --shadow-pop: var(--sh-pop);
+    --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* ------------------------------------------------------------------ base */
+@layer base {
+    html {
+        -webkit-text-size-adjust: 100%;
+        color-scheme: light;
+    }
+    html.dark {
+        color-scheme: dark;
+    }
+    body {
+        background: var(--canvas);
+        color: var(--ink);
+        font-family: var(--font-sans);
+        font-feature-settings: "cv11", "ss01";
+        letter-spacing: -0.006em;
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+    }
+    h1,
+    h2,
+    h3 {
+        letter-spacing: -0.02em;
+    }
+    ::selection {
+        background: var(--brand-soft);
+        color: var(--brand-ink);
+    }
+    :focus-visible {
+        outline: 2px solid var(--brand-solid);
+        outline-offset: 2px;
+    }
+    .dark :focus-visible {
+        outline-color: #818cf8;
+    }
+    button:not(:disabled),
+    [role="button"] {
+        cursor: pointer;
+    }
+}
+
+/* ------------------------------------------------------------------ motion */
+@keyframes fade-up {
+    from {
+        opacity: 0;
+        transform: translateY(8px);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
+}
+@keyframes fade-in {
+    from {
+        opacity: 0;
+    }
+    to {
+        opacity: 1;
+    }
+}
+@keyframes shimmer {
+    from {
+        background-position: -200% 0;
+    }
+    to {
+        background-position: 200% 0;
+    }
+}
+@keyframes float-slow {
+    0%,
+    100% {
+        transform: translateY(0);
+    }
+    50% {
+        transform: translateY(-6px);
+    }
+}
+@keyframes pulse-dot {
+    0%,
+    100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: scale(0.8);
+    }
+}
+
+@utility animate-fade-up {
+    animation: fade-up 0.45s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@utility animate-fade-in {
+    animation: fade-in 0.3s ease-out both;
+}
+@utility animate-float {
+    animation: float-slow 6s ease-in-out infinite;
+}
+@utility animate-pulse-dot {
+    animation: pulse-dot 1.4s ease-in-out infinite;
+}
+/* Skeleton placeholder block for loading states */
+@utility skeleton {
+    background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%);
+    background-size: 200% 100%;
+    animation: shimmer 1.6s ease-in-out infinite;
+    border-radius: 0.375rem;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+        scroll-behavior: auto !important;
+    }
+}

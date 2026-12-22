@@ -60,6 +60,18 @@ const looksLikeText = async (filePath) => {
     }
 };
 
+// Some generators (for example dompdf/PHP) put blank lines or a BOM before "%PDF-".
+// Readers accept this, so we accept it when the header appears in the first 1 KB.
+const hasPdfHeader = async (filePath) => {
+    const handle = await fs.open(filePath, "r");
+    try {
+        const { bytesRead, buffer } = await handle.read(Buffer.alloc(1024), 0, 1024, 0);
+        return buffer.subarray(0, bytesRead).includes("%PDF-");
+    } finally {
+        await handle.close();
+    }
+};
+
 /**
  * Checks what the saved file really is.
  * Returns { category, mimeType } when it is allowed and matches what was declared.
@@ -70,9 +82,14 @@ export const verifyUploadedFile = async (file) => {
         const declared = CATEGORY_BY_DECLARED_MIME[file.mimetype];
 
         const detected = await fileTypeFromFile(file.path);
-        const actual = detected
-            ? CATEGORY_BY_REAL_MIME[detected.mime] // a recognised binary format, or undefined if not allowed
-            : (await looksLikeText(file.path)) ? "csv" : undefined;
+        let actual;
+        if (detected) {
+            actual = CATEGORY_BY_REAL_MIME[detected.mime]; // a recognised binary format, or undefined if not allowed
+        } else if (await hasPdfHeader(file.path)) {
+            actual = "pdf"; // valid PDF with a few junk bytes in front
+        } else {
+            actual = (await looksLikeText(file.path)) ? "csv" : undefined;
+        }
 
         if (!declared || !actual || declared !== actual) {
             await removeFile(file.path);

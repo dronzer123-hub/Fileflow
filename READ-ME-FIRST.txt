@@ -1,0 +1,14 @@
+FileFlow fix pack - copy the folders over your project, same paths (backend\... and client\...), overwrite when asked.
+
+1. In backend folder run:   npm i yauzl
+2. Optional .env settings (defaults shown, all optional):
+   UPLOAD_RATE_LIMIT=5000       single-file uploads per user per window
+   UPLOAD_RATE_WINDOW_MIN=15
+   BATCH_RATE_LIMIT=600
+   MAX_BATCH_FILES=100
+   ZIP_MAX_MB=500
+   ZIP_MAX_ENTRIES=5000
+   ZIP_MAX_UNCOMPRESSED_MB=2000
+   MAX_QUEUED_PER_USER=20000
+   WORKER_CONCURRENCY=4         default = half your CPU cores (2-8). Run "node src/worker.js" in several terminals to scale more.
+3. Restart backend AND worker.

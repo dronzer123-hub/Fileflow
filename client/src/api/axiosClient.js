@@ -157,7 +157,7 @@ export const getApiError = (error, fallback = "Something went wrong. Please try 
                   ? "Too many requests. Please wait a moment and try again."
                   : response.status >= 500
                     ? "The server had a problem. Please try again in a moment."
-                    : fallback;
+                    : `${fallback} (error ${response.status})`;
         return { message, status: response.status, fieldErrors };
     }
 

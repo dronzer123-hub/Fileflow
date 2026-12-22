@@ -1,4 +1,5 @@
 import { LABELS, CURRENCY_CODES, CURRENCY_SYMBOLS } from "./labelDictionary.js";
+import { guessTotal, guessCurrency, guessInvoiceNumber } from "./fallbacks.js";
 
 const MAX_LABEL_WORDS = 6;
 const MAX_EXTRAS = 30; // the ExtractionResult model allows 50; stay well under it
@@ -34,8 +35,8 @@ const DATE_PATTERN = [
 const DATE_REGEX = new RegExp(DATE_PATTERN, "i");
 const DATE_WHOLE = new RegExp(`^(?:${DATE_PATTERN})$`, "i");
 
-const CURRENCY_PREFIX = "(?:\\u20B9|rs\\.?|inr|usd|eur|gbp|aed|us\\$|\\$|\\u20AC|\\u00A3)";
-const AMOUNT_PATTERN = `(?:${CURRENCY_PREFIX}\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d[\\d,]*(?:\\.\\d+)?)(?:\\s*(?:inr|usd|eur|gbp|aed))?`;
+const CURRENCY_PREFIX = `(?:\\u20B9|rs\\.?|us\\$|\\$|\\u20AC|\\u00A3|${CURRENCY_CODES.join("|")})`;
+const AMOUNT_PATTERN = `(?:${CURRENCY_PREFIX}\\s*)?(?:\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d[\\d,]*(?:\\.\\d+)?)(?:\\s*(?:${CURRENCY_CODES.join("|")}))?`;
 const AMOUNT_REGEX = new RegExp(AMOUNT_PATTERN, "i");
 const AMOUNT_WHOLE = new RegExp(`^${AMOUNT_PATTERN}$`, "i");
 
@@ -72,6 +73,9 @@ const VALIDATORS = {
     },
     invoiceDate: (value) => value.match(DATE_REGEX)?.[0] ?? null,
     totalAmount: (value) => {
+        // "4 250.00 SEK": a space as the thousands separator
+        const spaced = value.match(/^(?:[^\d\s]{1,4}\s*)?(\d{1,3}(?:[ \u00A0]\d{3})+(?:[.,]\d{1,2})?)(?!\d)/);
+        if (spaced) return value.slice(0, spaced[0].length).replace(/[ \u00A0](?=\d{3})/g, "").trim();
         const match = value.match(AMOUNT_REGEX);
         if (!match) return null;
         const raw = match[0].trim();
@@ -320,6 +324,26 @@ export const parseWithRules = ({ text, registry = [] }) => {
         const best = pickBest(field, candidates[field]);
         if (best) core[field] = best;
     }
+
+    // Label-less fallbacks: only for fields the label parser did not find
+    if (!core.totalAmount) {
+        const guess = guessTotal(lines);
+        if (guess) {
+            core.totalAmount = guess;
+            if (!core.currency && guess.currency) {
+                core.currency = { raw: guess.currency, confidence: Math.min(guess.confidence + 0.15, 0.8), line: guess.line, label: null, source: "amount-guess" };
+            }
+        }
+    }
+    if (!core.currency) {
+        const guess = guessCurrency(String(text ?? ""));
+        if (guess) core.currency = guess;
+    }
+    if (!core.invoiceNumber) {
+        const guess = guessInvoiceNumber(lines);
+        if (guess) core.invoiceNumber = guess;
+    }
+
     if (!core.vendorName) {
         const guess = guessVendorFromTopLines(lines, hitsByLine);
         if (guess) core.vendorName = guess;

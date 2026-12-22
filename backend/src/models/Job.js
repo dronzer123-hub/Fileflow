@@ -35,6 +35,12 @@ const jobSchema = new Schema(
             required: true,
         },
 
+        // Files uploaded together (a batch or a ZIP) share one batchId, so progress can be shown per batch
+        batchId: {
+            type: String,
+            default: null,
+        },
+
         // Processing
         jobType: {
             type: String,
@@ -78,6 +84,8 @@ const jobSchema = new Schema(
 
 
 jobSchema.index({ owner: 1, createdAt: -1 });
+jobSchema.index({ owner: 1, batchId: 1 }, { sparse: true });
+jobSchema.index({ owner: 1, status: 1 });
 
 jobSchema.index({ owner: 1, status: 1 });
 

@@ -4,6 +4,11 @@ import { ApiError } from "../utils/ApiError.js";
 import { verifyUploadedFile } from "../utils/fileTypeDetector.js";
 import { saveFile, deleteFile, getFileStream } from "../services/storage.service.js";
 import * as jobService from "../services/job.service.js";
+import crypto from "node:crypto";
+import fsp from "node:fs/promises";
+import { ingestFiles } from "../services/ingest.service.js";
+import { ingestZip } from "../services/zip.service.js";
+import { Job } from "../models/Job.js";
 
 // The fields the client needs for a job in a list, after an upload, or after a retry.
 // Never storagePath, storedName or queueJobId: where files live on the server is private.
@@ -75,6 +80,69 @@ export const uploadFile = asyncHandler(async (req, res) => {
         message: "File uploaded.",
         data: { job: toJobSummary(job) },
     });
+});
+
+// ---------------------------------------------------------------- batch upload (many files, one request)
+const newBatchId = () => crypto.randomUUID();
+
+export const uploadBatchFiles = asyncHandler(async (req, res) => {
+    const files = req.files ?? [];
+    if (files.length === 0) {
+        throw ApiError.badRequest("No files received. Send them in form-data fields named files.");
+    }
+
+    const batchId = newBatchId();
+    let result;
+    try {
+        result = await ingestFiles({ ownerId: req.user._id, files, batchId });
+    } catch (error) {
+        await Promise.all(files.map((f) => deleteFile(f.filename).catch(() => {})));
+        throw error;
+    }
+
+    const { accepted, rejected } = result;
+    res.status(accepted.length > 0 ? 201 : 422).json({
+        success: accepted.length > 0,
+        message: `${accepted.length} of ${files.length} files accepted.`,
+        data: {
+            batchId,
+            acceptedCount: accepted.length,
+            rejectedCount: rejected.length,
+            jobs: accepted.map(toJobSummary),
+            rejected,
+        },
+    });
+});
+
+export const uploadZipArchive = asyncHandler(async (req, res) => {
+    if (!req.file) throw ApiError.badRequest("No ZIP received. Send it in a form-data field named archive.");
+
+    const batchId = newBatchId();
+    try {
+        const result = await ingestZip({ ownerId: req.user._id, zipPath: req.file.path, batchId });
+        res.status(result.accepted > 0 ? 201 : 422).json({
+            success: result.accepted > 0,
+            message: `${result.accepted} files from the ZIP were queued.`,
+            data: { batchId, acceptedCount: result.accepted, rejectedCount: result.rejectedCount, rejected: result.rejected },
+        });
+    } finally {
+        await fsp.rm(req.file.path, { force: true }).catch(() => {});
+    }
+});
+
+// Progress of one batch: counts per status
+export const getBatch = asyncHandler(async (req, res) => {
+    const batchId = String(req.params.batchId).slice(0, 64);
+    const rows = await Job.aggregate([
+        { $match: { owner: req.user._id, batchId } },
+        { $group: { _id: "$status", count: { $sum: 1 } } },
+    ]);
+    const counts = { queued: 0, processing: 0, completed: 0, needs_review: 0, failed: 0 };
+    rows.forEach((r) => { counts[r._id] = r.count; });
+    const total = Object.values(counts).reduce((a, b) => a + b, 0);
+    if (total === 0) throw ApiError.notFound("Batch not found.");
+    const finished = total - counts.queued - counts.processing;
+    res.json({ success: true, data: { batchId, total, finished, counts, done: finished === total } });
 });
 
 // ---------------------------------------------------------------- list, detail, stats
