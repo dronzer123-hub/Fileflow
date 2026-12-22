@@ -39,8 +39,9 @@ export const LABELS = {
             "billing date", "date of issue", "issue date",
             "receipt date", "date of receipt", "payment date", "date of payment",
             "transaction date", "voucher date", "order date",
+            "date", "dated", // last = lowest priority; "Due Date" is a longer label and still wins
         ],
-        weak: ["date", "dated", "document date", "issued on", "date issued"],
+        weak: ["document date", "issued on", "date issued"],
     },
 
     vendorName: {

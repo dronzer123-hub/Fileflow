@@ -80,8 +80,10 @@ export const parseTableRows = (lines, header) => {
         // a short whole number at the far left, before the description column, numbers the row
         if (cells.length && /^\d{1,6}$/.test(cells[0].text) && cells[0].start < descriptionStart - 3) idx = cells.shift().text;
 
-        const numbers = cells.filter((c) => MONEY.test(c.text));
-        const words = cells.filter((c) => !MONEY.test(c.text)).map((c) => c.text);
+        // "GR.50" is part of a product description, not an amount ("Rs.50" is)
+        const isMoney = (c) => MONEY.test(c.text) && !/^(?!rs\.)[a-z]+\./i.test(c.text);
+        const numbers = cells.filter(isMoney);
+        const words = cells.filter((c) => !isMoney(c)).map((c) => c.text);
 
         if (idx !== null || (numbers.length && (!current || current.hasNumbers))) {
             current = { line: i + 1, description: "", raw: {}, hasNumbers: false };
@@ -109,6 +111,11 @@ export const parseTableRows = (lines, header) => {
         return { line: r.line, description: r.description.slice(0, 300) || undefined, quantity, unitPrice, amount, derived };
     }).filter((r) => r.amount !== null);
 };
+
+/** True when every row has quantity x price = amount, so the amounts have been checked against each other. */
+export const rowsAddUp = (rows) =>
+    rows.length >= 2 && rows.every((r) => !r.derived && r.quantity !== null && r.unitPrice !== null &&
+        Math.abs(r.quantity * r.unitPrice - r.amount) <= 0.01);
 
 /** Sum of the row amounts, or null when the table is too thin to trust. */
 export const sumTable = (rows) => {

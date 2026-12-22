@@ -40,8 +40,8 @@ const mergeResults = (primary, secondary) => {
 
 
 
-export const parseInvoice = async ({ text, registry = [] }) => {
-    const rules = parseWithRules({ text, registry });
+export const parseInvoice = async ({ text, registry = [], tableRows }) => {
+    const rules = parseWithRules({ text, registry, tableRows });
     const template = parseWithTemplate({ text, registry }); // null when none matched or it failed
 
     let result = template ? mergeResults(template, rules) : rules;

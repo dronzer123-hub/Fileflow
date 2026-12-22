@@ -5,6 +5,7 @@ import { preprocessImage } from "../ocr/imagePreprocessor.js";
 import { recognizeImage } from "../ocr/ocrEngine.js";
 import { postProcessOcrText } from "../ocr/ocrPostProcessor.js";
 import sharp from "sharp";
+import { readTable } from "../ocr/tableReader.js";
 import path from "node:path";
 import { renderPdfToImages } from "../ocr/pdfToImages.js";
 
@@ -35,7 +36,8 @@ const rescueHeader = async ({ preparedPath, dir, pageNumber, attempt, text }) =>
 // OCR one page image: preprocess -> recognize -> clean up the text
 const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
     const prepared = await preprocessImage({ inputPath: imagePath, outputDir: dir, name: `page-${String(pageNumber).padStart(3, "0")}` });
-    const recognized = await recognizeImage({ imagePath: prepared.path, attempt });
+    const recognized = await recognizeImage({ imagePath: prepared.path, attempt, includeBoxes: true });
+    const tableRows = await readTable({ preparedPath: prepared.path, dir, pageNumber, attempt, words: recognized.words });
     let pageText = recognized.text;
     if (pageNumber === 1 && !HAS_NUMBER.test(pageText)) {
         pageText = await rescueHeader({ preparedPath: prepared.path, dir, pageNumber, attempt, text: pageText });
@@ -44,6 +46,7 @@ const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
 
     return {
         pageNumber,
+        tableRows,
         text: cleaned.text,
         rawText: cleaned.rawText,
         confidence: recognized.confidence, // 0..1
@@ -121,6 +124,7 @@ export const extractWithOcr = async ({ filePath, kind, pageNumbers, jobId, attem
     return {
         text,
         pages,
+        tableRows: pages.flatMap((page) => page.tableRows),
         pagesProcessed: pages.length,
         averageConfidence,
         confidencePerPage: pages.map((page) => ({ pageNumber: page.pageNumber, confidence: page.confidence, words: page.wordCount })),

@@ -13,7 +13,7 @@ const MARK = `(?:${CODES}|${SYMBOL_CLASS})`;
 const NUMBER = "(?:\\d{1,3}(?:,\\d{2,3})+(?:\\.\\d{1,2})?|\\d{1,3}(?:\\.\\d{3})+,\\d{2}|\\d+(?:\\.\\d{1,2})?)";
 
 // marker BEFORE the number: "INR 4000/-", "Rs. 4,000", "$120.50", "US$ 99"
-const BEFORE = new RegExp(`(?<![A-Za-z])(?:us)?(${MARK})\\s*(-?${NUMBER})(?![\\d])`, "gi");
+const BEFORE = new RegExp(`(?<![A-Za-z])(?:us)?(${MARK})\\s*(-?${NUMBER})(?![\\d/])`, "gi");
 // marker AFTER the number: "4,000.00 INR", "120 EUR"
 const AFTER = new RegExp(`(?<![\\d.,])(${NUMBER})\\s*(${CODES})(?![A-Za-z])`, "gi");
 
@@ -107,7 +107,9 @@ export const guessCurrency = (text) => {
 
     if (counts.size === 0) return null;
     const [code, weight] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
-    return { raw: code, confidence: weight >= 3 ? 0.7 : 0.5, line: null, label: null, source: "document-scan" };
+    // many "$" amounts and no other currency anywhere
+    const consistent = code === "USD" && counts.size === 1 && dollars >= 3;
+    return { raw: code, confidence: consistent ? 0.75 : weight >= 3 ? 0.7 : 0.5, line: null, label: null, source: "document-scan" };
 };
 
 const ID_PATTERNS = [
@@ -124,8 +126,15 @@ export const guessInvoiceNumber = (lines) => {
         const m = lines[i]?.match(INVOICE_HEADING);
         const token = m?.[1]?.replace(/[.:]+$/, "");
         if (token && /\d/.test(token) && !/^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(token) && !/^(?:to|date|from)$/i.test(token)) {
-            return { raw: token, confidence: 0.55, line: i + 1, label: null, source: "heading-guess" };
+            // a title that is nothing but "INVOICE 953988" leaves no doubt about which number it is
+            const isTitle = i < 5 && /^(?:tax\s+)?invoice\s*#?\s*\d{3,}$/i.test(lines[i]);
+            return { raw: token, confidence: isTitle ? 0.8 : 0.55, line: i + 1, label: null, source: "heading-guess" };
         }
+    }
+    // "# BW-9931" or "No. 4471" printed alone on a line, typically under an INVOICE heading
+    for (let i = 0; i < Math.min(lines.length, 15); i++) {
+        const m = lines[i]?.match(/(?:^|\s{2,})(?:#|no\.)\s*([A-Z0-9][A-Z0-9\-/]{1,30})$/i);
+        if (m && /\d/.test(m[1])) return { raw: m[1], confidence: 0.7, line: i + 1, label: null, source: "hash-guess" };
     }
     const limit = Math.min(lines.length, 40);
     for (let i = 0; i < limit; i++) {
@@ -144,19 +153,22 @@ const ANY_DATE = new RegExp(
         "\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b",
         "\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}\\b",
         `\\b\\d{1,2}(?:st|nd|rd|th)?[\\s-]+(?:${MONTHS})\\.?,?[\\s-]+\\d{2,4}\\b`,
-        `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`,
+        `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?[.,]?\\s+\\d{4}\\b`,
     ].join("|"),
     "i"
 );
 
 /** A date printed without a usable label. Lines about due dates are skipped; the first other date wins. */
 export const guessDate = (lines) => {
-    let dueOnly = null;
+    const found = [];
     for (let i = 0; i < Math.min(lines.length, 60); i++) {
         const m = lines[i]?.match(ANY_DATE);
         if (!m) continue;
-        if (/\b(?:due|payable by|pay by|expir|valid until|terms)\b/i.test(lines[i])) { dueOnly ??= { m, i }; continue; }
-        return { raw: m[0], confidence: 0.45, line: i + 1, label: null, source: "date-guess" };
+        if (/\b(?:due|payable by|pay by|expir|valid until|terms)\b/i.test(lines[i])) continue;
+        found.push({ raw: m[0], line: i + 1 });
     }
+    // Only one candidate date on the document is a much safer guess than a choice between several
+    const confidence = new Set(found.map((d) => d.raw)).size === 1 ? 0.65 : 0.45;
+    if (found.length) return { ...found[0], confidence, label: null, source: "date-guess" };
     return null; // never promote a due date to the invoice date
 };

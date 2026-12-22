@@ -64,14 +64,28 @@ const checkSanity = ({ invoiceNumber, invoiceDate, totalAmount }, errors, now) =
 // ---------------------------------------------------------------- line items
 // Item totals often exclude tax, so a plain "sum equals total" check would raise false alarms.
 // We accept: sum == total, or sum + the invoice's known tax extras == total.
-const checkLineItemSum = ({ totalAmount }, lineItems, extraFields, registry, errors) => {
-    if (!Array.isArray(lineItems) || lineItems.length === 0) return;
-    if (typeof totalAmount !== "number" || !(totalAmount > 0)) return;
-    if (lineItems.some((item) => typeof item.amount !== "number")) return; // a partial sum proves nothing
+// Tax, shipping and discount lines printed under the table, e.g. "Shipping & Handling   $10.00"
+const CHARGE_LINE = /^(sales tax|tax|vat|gst|cgst|sgst|igst|shipping|freight|delivery|handling|discount)\b.*?(?:[$\u20B9\u20AC\u00A3]\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*\.\d{2}))$/i;
+const printedCharges = (text) =>
+    String(text ?? "").split("\n").reduce((sum, line) => {
+        const m = line.trim().match(CHARGE_LINE);
+        if (!m) return sum;
+        const value = Number((m[2] ?? m[3]).replace(/,/g, ""));
+        return sum + (m[1].toLowerCase() === "discount" ? -value : value);
+    }, 0);
+
+// Returns { matches, sum, tax }, or null when the line items cannot be compared with the total
+export const compareLineItems = ({ totalAmount }, lineItems, extraFields, registry, text) => {
+    if (!Array.isArray(lineItems) || lineItems.length === 0) return null;
+    if (typeof totalAmount !== "number" || !(totalAmount > 0)) return null;
+    if (lineItems.some((item) => typeof item.amount !== "number")) return null; // a partial sum proves nothing
 
     const sum = lineItems.reduce((acc, item) => acc + item.amount, 0);
     const tolerance = Math.max(SUM_TOLERANCE_ABS, totalAmount * SUM_TOLERANCE_REL);
-    if (Math.abs(sum - totalAmount) <= tolerance) return;
+    if (Math.abs(sum - totalAmount) <= tolerance) return { matches: true, sum, tax: 0 };
+
+    const charges = printedCharges(text);
+    if (charges !== 0 && Math.abs(sum + charges - totalAmount) <= tolerance) return { matches: true, sum, tax: charges };
 
     const taxKeys = new Set(
         (registry ?? []).filter((definition) => definition.category === "tax").map((definition) => definition.key)
@@ -79,7 +93,15 @@ const checkLineItemSum = ({ totalAmount }, lineItems, extraFields, registry, err
     const tax = (extraFields ?? [])
         .filter((extra) => taxKeys.has(extra.key) && typeof extra.parsedValue === "number")
         .reduce((acc, extra) => acc + extra.parsedValue, 0);
-    if (tax > 0 && Math.abs(sum + tax - totalAmount) <= tolerance) return;
+    const matches = tax > 0 && Math.abs(sum + tax - totalAmount) <= tolerance;
+    return { matches, sum, tax };
+};
+
+const checkLineItemSum = (fields, lineItems, extraFields, registry, errors, text) => {
+    const result = compareLineItems(fields, lineItems, extraFields, registry, text);
+    if (!result || result.matches) return;
+    const { sum, tax } = result;
+    const { totalAmount } = fields;
 
     errors.push(
         `Line items add up to ${money(sum)} but the total is ${money(totalAmount)}` +
@@ -131,11 +153,11 @@ const checkExtras = (extraFields, registry, errors) => {
  *   registry is optional; with it the validator can check declared types and tax extras.
  *   now is injectable so tests do not depend on today's date.
  */
-export const validateInvoice = ({ fields = {}, lineItems = [], extraFields = [], registry = [], now = Date.now() }) => {
+export const validateInvoice = ({ fields = {}, lineItems = [], extraFields = [], registry = [], text = "", now = Date.now() }) => {
     const errors = [];
     checkRequired(fields, errors);
     checkSanity(fields, errors, now);
-    checkLineItemSum(fields, lineItems, extraFields, registry, errors);
+    checkLineItemSum(fields, lineItems, extraFields, registry, errors, text);
     checkExtras(extraFields, registry, errors);
     return errors;
 };

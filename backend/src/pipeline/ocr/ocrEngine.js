@@ -6,6 +6,9 @@ import { logger } from "../../utils/logger.js";
 // The ONLY file that knows about tesseract.js. Everything else calls recognizeImage().
 const { createWorker, OEM } = Tesseract;
 
+// "6" (one block of text) keeps a label and its value on the same row, which the parser needs
+const DEFAULT_PAGE_SEG_MODE = "6";
+
 const slots = new Set(); // every live worker, busy or idle
 const idle = []; // healthy workers waiting for work
 const waiters = []; // callers waiting for a free worker
@@ -25,7 +28,7 @@ const createSlot = async () => {
         },
     });
     // Keeps the gaps between columns, which the label-and-value parser relies on
-    await slot.worker.setParameters({ preserve_interword_spaces: "1" });
+    await slot.worker.setParameters({ preserve_interword_spaces: "1", tessedit_pageseg_mode: DEFAULT_PAGE_SEG_MODE });
     return slot;
 };
 
@@ -137,7 +140,8 @@ export const recognizeImage = async ({
     attempt = 1,
     includeBoxes = false,
     timeoutMs = ocrConfig.timeoutPerPageMs,
-    pageSegMode = null, // "6" = one block of text. Null keeps the engine's automatic layout analysis.
+    pageSegMode = null, // Null uses DEFAULT_PAGE_SEG_MODE.
+    rotate = true, // straighten tilted photos; off for narrow crops, where the angle cannot be judged
 }) => {
     const slot = await acquire();
     const startedAt = Date.now();
@@ -148,9 +152,9 @@ export const recognizeImage = async ({
         const work = (async () => {
             if (pageSegMode) await slot.worker.setParameters({ tessedit_pageseg_mode: String(pageSegMode) });
             try {
-                return await slot.worker.recognize(imagePath, {}, { text: true, blocks: true });
+                return await slot.worker.recognize(imagePath, { rotateAuto: rotate }, { text: true, blocks: true });
             } finally {
-                if (pageSegMode) await slot.worker.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => {});
+                if (pageSegMode) await slot.worker.setParameters({ tessedit_pageseg_mode: DEFAULT_PAGE_SEG_MODE }).catch(() => {});
             }
         })();
         work.catch(() => {}); // if we time out first, the late rejection from the killed worker must not crash Node

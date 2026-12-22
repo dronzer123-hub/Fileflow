@@ -107,6 +107,13 @@ export const postProcessOcrText = (rawText, { questionMarkIsRupee = false } = {}
             });
         }
 
+        // The two characters after an IBAN's country code are always digits, so a letter O there is a zero
+        line = line.replace(/(\bIBAN\s*:?\s*[A-Z]{2})([O0-9]{2})(?=[A-Z0-9]{10,})/g, (match, start, check) => {
+            if (!check.includes("O")) return match;
+            record({ type: "digit-confusion", from: check, to: check.replace(/O/g, "0"), line: lineNumber });
+            return start + check.replace(/O/g, "0");
+        });
+
         // Token by token, so the spacing between tokens is preserved exactly
         return line.replace(/\S+/g, (token) => {
             const [, lead, body, trail] = token.match(/^([(\["']*)(.*?)([.,;:)\]"']*)$/);

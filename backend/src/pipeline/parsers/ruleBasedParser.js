@@ -1,5 +1,5 @@
 import { LABELS, CURRENCY_CODES, CURRENCY_SYMBOLS } from "./labelDictionary.js";
-import { findTableHeader, parseTableRows, sumTable } from "./tableParser.js";
+import { findTableHeader, parseTableRows, sumTable, rowsAddUp } from "./tableParser.js";
 import { guessTotal, guessCurrency, guessInvoiceNumber, guessDate } from "./fallbacks.js";
 
 const MAX_LABEL_WORDS = 6;
@@ -31,7 +31,7 @@ const DATE_PATTERN = [
     "\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b", // 2024-03-12
     "\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}\\b", // 12/03/2024, 12-03-24
     `\\b\\d{1,2}(?:st|nd|rd|th)?[\\s-]+(?:${MONTHS})\\.?,?[\\s-]+\\d{2,4}\\b`, // 12 March 2024, 05-Jan-2024
-    `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`, // March 12, 2024
+    `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?[.,]?\\s+\\d{4}\\b`, // March 12, 2024
 ].join("|");
 const DATE_REGEX = new RegExp(DATE_PATTERN, "i");
 const DATE_WHOLE = new RegExp(`^(?:${DATE_PATTERN})$`, "i");
@@ -217,7 +217,13 @@ const ADDRESS_LINE = /^(?:unit|suite|ste|apt|apartment|floor|flat|plot|room|po b
 const COMPANY_WORD = /\b(?:inc|incorporated|ltd|limited|llc|llp|corp|corporation|co|company|gmbh|pvt|pty|plc|ag|sa|bv|traders|enterprises?|industries|solutions|services|interiors|group|associates|technologies|systems|stores?|mart|foundation|trust|hostel|library|consulting)\b\.?/i;
 const SECTION_HEAD = /^(?:invoice\s+to|bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|customer|client|buyer|deliver(?:y)?\s+to)\b/i;
 
-const guessVendorFromTopLines = (lines, hitsByLine) => {
+const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
+    // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
+    const lines = allLines.slice(0, tableStart ?? allLines.length);
+    lines.forEach((line, i) => {
+        if (!SECTION_HEAD.test(line)) return;
+        for (let j = i; j <= i + 4 && lines[j]; j++) lines[j] = "";
+    });
     // The part of a line before its first label: "Rocket Freight Inc      Invoice # 90417" -> "Rocket Freight Inc"
     const headOf = (text, i) => {
         const first = hitsByLine[i][0];
@@ -225,7 +231,9 @@ const guessVendorFromTopLines = (lines, hitsByLine) => {
         return first.start > 2 ? text.slice(0, first.start).split(COLUMN_GAP)[0].trim() : "";
     };
     // Junk after the company word, from a heading printed beside it ("... LLC ICE") is dropped
-    const tidy = (text) => {
+    const tidy = (value) => {
+        // A document title printed beside the company name ("Acme LLC   TAX INVOICE") is not part of it
+        const text = value.split(COLUMN_GAP)[0].replace(/\s+(?:tax\s+invoice|invoice|receipt)$/i, "");
         const m = [...text.matchAll(new RegExp(COMPANY_WORD.source, "gi"))].pop();
         if (!m) return text;
         const cut = m.index + m[0].length;
@@ -243,7 +251,6 @@ const guessVendorFromTopLines = (lines, hitsByLine) => {
     for (let i = 0; i < lines.length && seenTop < 25; i++) {
         if (!lines[i]) continue;
         seenTop++;
-        if (SECTION_HEAD.test(lines[i])) { i += 1; continue; }
         const head = tidy(headOf(lines[i], i));
         if (eligible(head, i) && COMPANY_WORD.test(head)) {
             return { raw: head.replace(/[\s,;:.\-]+$/, ""), confidence: 0.5, line: i + 1, label: null, source: "company-line-guess" };
@@ -257,7 +264,8 @@ const guessVendorFromTopLines = (lines, hitsByLine) => {
         seen++;
         const head = tidy(headOf(text, i));
         if (!eligible(head, i)) continue;
-        return { raw: head, confidence: 0.35, line: i + 1, label: null, source: "first-line-guess" };
+        const contact = lines.slice(i + 1, i + 5).some((l) => /@|\(\d{3}\)\s*\d{3}/.test(l));
+        return { raw: head, confidence: contact ? 0.65 : 0.35, line: i + 1, label: null, source: "first-line-guess" };
     }
     return null;
 };
@@ -269,7 +277,7 @@ const guessVendorFromTopLines = (lines, hitsByLine) => {
  *   extras - [{ label, rawValue, confidence, key?, line }]   (key is set when the registry knows it)
  *   lineItems - always [] for now (table parsing is a later stretch goal)
  */
-export const parseWithRules = ({ text, registry = [] }) => {
+export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) => {
     const lines = String(text ?? "").split(/\r?\n/).map((line) => line.trim());
     const index = buildLabelIndex(registry);
     const maxWords = Math.min(
@@ -313,6 +321,10 @@ export const parseWithRules = ({ text, registry = [] }) => {
                 });
             }
         } else if (!knownExtras.has(entry.key)) {
+            // "CGST 9%      549.00": the rate is in the first column and the money in the next one
+            if (entry.definition?.dataType === "currency" && /^\(?\s*[\d.]+\s*%\s*\)?$/.test(value)) {
+                value = (hit.full ?? value).replace(/\s+/g, " ").trim();
+            }
             knownExtras.set(entry.key, {
                 label: hit.printedLabel,
                 rawValue: value.slice(0, MAX_VALUE_CHARS),
@@ -381,7 +393,8 @@ export const parseWithRules = ({ text, registry = [] }) => {
     }
 
     // Label-less fallbacks: only for fields the label parser did not find
-    const tableRows = tableHeader ? parseTableRows(rawLines, tableHeader) : [];
+    // Rows read column by column from the image are more reliable than rows rebuilt from the page text
+    const tableRows = columnRows?.length ? columnRows : tableHeader ? parseTableRows(rawLines, tableHeader) : [];
 
     if (!core.totalAmount) {
         const guess = guessTotal(lines);
@@ -398,7 +411,7 @@ export const parseWithRules = ({ text, registry = [] }) => {
         // No printed total: add up the table. Low confidence, so a person checks it.
         const sum = sumTable(tableRows);
         if (sum !== null && sum > 0) {
-            core.totalAmount = { raw: String(sum), confidence: 0.4, line: tableHeader.index + 1, label: "sum of line items", source: "table-sum" };
+            core.totalAmount = { raw: String(sum), confidence: rowsAddUp(tableRows) ? 0.8 : 0.4, line: (tableHeader?.index ?? 0) + 1, label: "sum of line items", source: "table-sum" };
         }
     }
     if (!core.currency) {
@@ -415,13 +428,33 @@ export const parseWithRules = ({ text, registry = [] }) => {
     }
 
     if (!core.vendorName) {
-        const guess = guessVendorFromTopLines(lines, hitsByLine);
+        const guess = guessVendorFromTopLines(lines, hitsByLine, tableHeader?.index);
         if (guess) core.vendorName = guess;
     }
 
     // Extras: known ones first, then unknown "Label: value" pairs
-    const extras = [...knownExtras.values()];
+    let extras = [...knownExtras.values()];
     const seenUnknown = new Set();
+
+    // "Seller:      Client:" side by side: a label printed once under each, such as "Tax Id", belongs to that party
+    const parties = lines.map((l) => l.match(/^(seller|vendor|supplier|client|buyer|customer)\s*:\s+(seller|vendor|supplier|client|buyer|customer)\s*:$/i)).find(Boolean);
+    const partyExtras = [];
+    const paired = new Set();
+    if (parties) {
+        const name = (word) => word[0].toUpperCase() + word.slice(1).toLowerCase();
+        lines.forEach((line, li) => {
+            const cells = line.split(COLUMN_GAP).map((c) => c.match(/^([\p{L}][\p{L} ]{1,30}):\s*(\S.{0,60})$/u));
+            if (cells.length !== 2 || !cells[0] || !cells[1] || normalizeLabel(cells[0][1]) !== normalizeLabel(cells[1][1])) return;
+            paired.add(normalizeLabel(cells[0][1]));
+            cells.forEach((cell, side) => {
+                const entry = index.get(normalizeLabel(cell[1]));
+                // only the first party can take the registry key: a key may appear once
+                const key = side === 0 && entry?.type === "extra" ? entry.key : undefined;
+                partyExtras.push({ label: `${name(parties[side + 1])} ${cell[1]}`, rawValue: cell[2], confidence: 0.85, key, line: li + 1 });
+            });
+        });
+        extras = [...partyExtras, ...extras.filter((e) => !paired.has(normalizeLabel(e.label)))];
+    }
 
     lines.forEach((line, li) => {
         if (!line || extras.length >= MAX_EXTRAS) return;
@@ -436,7 +469,7 @@ export const parseWithRules = ({ text, registry = [] }) => {
             if (!/^\p{L}/u.test(label) || /\d/.test(label) || label.length > 40 || wordCount > 5) continue;
             if (/^(?:https?|ftp|mailto)$/i.test(label) || value.startsWith("//")) continue;
             if (!value || value.length > 60) continue;
-            if (index.has(normalizeLabel(label))) continue; // already handled as a known label
+            if (index.has(normalizeLabel(label)) || paired.has(normalizeLabel(label))) continue; // already handled
 
             const key = `${normalizeLabel(label)}=${value.toLowerCase()}`;
             if (seenUnknown.has(key)) continue;

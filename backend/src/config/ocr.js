@@ -99,10 +99,10 @@ export const ocrConfig = Object.freeze({
     poolSize: readNumber("OCR_WORKERS", Math.min(6, Math.max(1, os.availableParallelism() - 1)), { min: 1, max: 16, integer: true }),
     recycleAfterPages: readNumber("OCR_RECYCLE_AFTER_PAGES", 50, { min: 1, integer: true }), // then replace the worker
         // Image preprocessing (pipeline/ocr/imagePreprocessor.js). Always on: rotate, grayscale,
-    // contrast stretch, resize. The three below are OFF by default: switch on one at a time and
+    // contrast stretch, resize. The options below are OFF by default: switch on one at a time and
     // compare results, because on clean scans they can make recognition WORSE.
     preprocess: Object.freeze({
-        liftLight: process.env.OCR_PREPROCESS_LIFT_LIGHT !== "false", // on by default
+        liftLight: readFlag("OCR_PREPROCESS_LIFT_LIGHT"), // off: it breaks up thin, small text
         denoise: readFlag("OCR_PREPROCESS_DENOISE"),
         sharpen: readFlag("OCR_PREPROCESS_SHARPEN"),
         threshold: readFlag("OCR_PREPROCESS_THRESHOLD"),

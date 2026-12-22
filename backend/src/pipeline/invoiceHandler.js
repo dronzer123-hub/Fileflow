@@ -6,7 +6,7 @@ import { getFieldRegistry } from "./fieldRegistry.js";
 import { extractContent } from "./extractors/index.js";
 import { parseInvoice } from "./parsers/index.js";
 import { normalizeInvoice } from "./normalizer/index.js";
-import { validateInvoice } from "./validation/validator.js";
+import { validateInvoice, compareLineItems } from "./validation/validator.js";
 import { computeConfidence, fieldPagesFromLines } from "./validation/confidence.js";
 
 const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
@@ -70,7 +70,7 @@ export const handleInvoice = async ({ job, log }) => {
 
     // Stages 2 and 3: find the fields, then convert them into one common structure.
     // parseInvoice is async (the AI-assisted parser will be), so it must be awaited.
-    const [parsed, parseMs] = await timed(() => parseInvoice({ text, registry }));
+    const [parsed, parseMs] = await timed(() => parseInvoice({ text, registry, tableRows: extracted.ocr?.tableRows }));
     const normalized = normalizeInvoice({ parsed, registry });
 
     const foundCore = CORE_FIELDS.filter((key) => normalized.fields[key] != null);
@@ -96,7 +96,14 @@ export const handleInvoice = async ({ job, log }) => {
         lineItems: normalized.lineItems,
         extraFields: normalized.extraFields,
         registry,
+        text,
     });
+
+    // A total that the line items add up to has been confirmed twice, whatever its label was
+    // (not when the total was itself added up from those items: that would confirm nothing)
+    if (parsed.core.totalAmount?.source !== "table-sum" && compareLineItems(normalized.fields, normalized.lineItems, normalized.extraFields, registry, text)?.matches) {
+        normalized.fieldConfidence.totalAmount = Math.max(normalized.fieldConfidence.totalAmount, 0.9);
+    }
 
     // For scans and photos, which page each core field was read from decides how much to trust it:
     // a value read from a poorly recognised page counts for less than one from a clean page.

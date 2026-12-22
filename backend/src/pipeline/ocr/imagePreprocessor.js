@@ -66,7 +66,7 @@ export const preprocessImage = async ({ inputPath, outputDir, name, options = oc
             steps.push("denoise (median filter)");
         }
 
-        pipeline = pipeline.normalise({ lower: 1, upper: 99 }); // stretch contrast, ignoring the extreme 1% at each end
+        pipeline = pipeline.normalise({ lower: 0, upper: 100 }); // full range only: text is often under 1% of a page, so clipping 1% destroys it
         steps.push("stretch contrast");
 
         // Pale grey headings (common on modern invoice templates) fall below the engine's own cut-off and
