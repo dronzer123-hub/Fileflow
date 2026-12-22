@@ -32,6 +32,37 @@ const findColumns = async (file, region) => {
     return columns;
 };
 
+// Which row each description line belongs to. The nearest amount is not enough: when amounts are level
+// with the first line of a long description, its last lines are closer to the next row's amount.
+const assignDescriptions = (lines, rows) => {
+    // 1. Wider gaps between rows than between wrapped lines: one block of text per row
+    const pitches = lines.slice(1).map((line, i) => line.y - lines[i].y);
+    const lineHeight = Math.min(...pitches);
+    const blocks = [];
+    lines.forEach((line, i) => {
+        if (i === 0 || pitches[i - 1] > lineHeight * 1.25) blocks.push([]);
+        blocks[blocks.length - 1].push(line);
+    });
+    const tolerance = (Number.isFinite(lineHeight) ? lineHeight : 20) * 0.6;
+    const inBlock = (block, row) => row.y >= block[0].y - tolerance && row.y <= block[block.length - 1].y + tolerance;
+    if (blocks.length === rows.length && blocks.every((block, i) => inBlock(block, rows[i]))) {
+        blocks.forEach((block, i) => rows[i].parts.push(...block.map((line) => line.text)));
+        return;
+    }
+
+    // 2. Evenly spaced lines: go by whether amounts are level with the first or the last line of a row
+    const level = (row, line) => line && Math.abs(row.y - line.y) <= tolerance;
+    const top = level(rows[0], lines[0]);
+    const bottom = !top && level(rows[rows.length - 1], lines[lines.length - 1]);
+    for (const line of lines) {
+        let row;
+        if (top) row = rows.findLast((r) => r.y <= line.y + tolerance);
+        else if (bottom) row = rows.find((r) => r.y >= line.y - tolerance);
+        else row = rows.reduce((best, r) => (Math.abs(r.y - line.y) < Math.abs(best.y - line.y) ? r : best));
+        row?.parts.push(line.text);
+    }
+};
+
 export const readTable = async ({ preparedPath, dir, pageNumber, attempt, words }) => {
     try {
         const sameRow = (a, b) => Math.abs(centre(a.bbox) - centre(b.bbox)) < b.bbox.y1 - b.bbox.y0;
@@ -92,10 +123,7 @@ export const readTable = async ({ preparedPath, dir, pageNumber, attempt, words 
                 if (Math.abs(row.y - line.y) < spacing / 2) row[key] = toAmount(line.text);
             }
         }
-        for (const line of cells.description) {
-            const row = nearest(line.y);
-            if (Math.abs(row.y - line.y) < spacing / 2) row.parts.push(line.text);
-        }
+        assignDescriptions(cells.description, rows);
         // With a "#" column, drop the row number that was read along with the description
         const numbered = headers.some((w) => /^(?:#|no\.?|s\.?no\.?)$/i.test(w.text));
         return rows.map(({ parts, y, ...row }, i) => {
