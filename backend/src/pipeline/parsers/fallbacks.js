@@ -102,6 +102,9 @@ export const guessCurrency = (text) => {
     const dollars = (text.match(/\$/g) ?? []).length;
     if (dollars) bump("USD", 1);
 
+    // Indian GST invoices: the rupee sign is often unreadable after OCR, but the tax names are not
+    if (counts.size === 0 && /\b(?:gstin|cgst|sgst|igst)\b/i.test(text)) bump("INR", 1);
+
     if (counts.size === 0) return null;
     const [code, weight] = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
     return { raw: code, confidence: weight >= 3 ? 0.7 : 0.5, line: null, label: null, source: "document-scan" };
@@ -112,8 +115,18 @@ const ID_PATTERNS = [
     /\b((?:INV|INVOICE|BILL|RCPT|RECEIPT|REC|RC|CM|PO|SO|TXN)[-/#_ ]?\d[\w\-/]{1,30})\b/i,
 ];
 
-/** A bare "INV-123" style token somewhere in the top of the document. */
+// "INVOICE 767243", "Invoice #12", "TAX INVOICE No. A-55": the word invoice followed by an identifier
+const INVOICE_HEADING = /(?:^|[\s|])(?:tax\s+|proforma\s+)?invoice\s*(?:no\.?|number|num|#|:)?\s*[:#.]?\s*([A-Z0-9][A-Z0-9\-/_.]{1,30})\s*$/i;
+
+/** An invoice number printed without a label, as a heading or as a bare INV-123 style token. */
 export const guessInvoiceNumber = (lines) => {
+    for (let i = 0; i < Math.min(lines.length, 40); i++) {
+        const m = lines[i]?.match(INVOICE_HEADING);
+        const token = m?.[1]?.replace(/[.:]+$/, "");
+        if (token && /\d/.test(token) && !/^\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}$/.test(token) && !/^(?:to|date|from)$/i.test(token)) {
+            return { raw: token, confidence: 0.55, line: i + 1, label: null, source: "heading-guess" };
+        }
+    }
     const limit = Math.min(lines.length, 40);
     for (let i = 0; i < limit; i++) {
         const m = lines[i]?.match(ID_PATTERNS[0]);
@@ -122,4 +135,28 @@ export const guessInvoiceNumber = (lines) => {
         }
     }
     return null;
+};
+
+
+const MONTHS = "jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?";
+const ANY_DATE = new RegExp(
+    [
+        "\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b",
+        "\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}\\b",
+        `\\b\\d{1,2}(?:st|nd|rd|th)?[\\s-]+(?:${MONTHS})\\.?,?[\\s-]+\\d{2,4}\\b`,
+        `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?,?\\s+\\d{4}\\b`,
+    ].join("|"),
+    "i"
+);
+
+/** A date printed without a usable label. Lines about due dates are skipped; the first other date wins. */
+export const guessDate = (lines) => {
+    let dueOnly = null;
+    for (let i = 0; i < Math.min(lines.length, 60); i++) {
+        const m = lines[i]?.match(ANY_DATE);
+        if (!m) continue;
+        if (/\b(?:due|payable by|pay by|expir|valid until|terms)\b/i.test(lines[i])) { dueOnly ??= { m, i }; continue; }
+        return { raw: m[0], confidence: 0.45, line: i + 1, label: null, source: "date-guess" };
+    }
+    return null; // never promote a due date to the invoice date
 };

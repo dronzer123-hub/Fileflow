@@ -31,6 +31,7 @@ const mergeResults = (primary, secondary) => {
 
     return {
         parserUsed: primary.parserUsed,
+        hints: { ...(secondary.hints ?? {}), ...(primary.hints ?? {}) },
         core,
         extras,
         lineItems: primary.lineItems.length ? primary.lineItems : secondary.lineItems,
@@ -44,6 +45,7 @@ export const parseInvoice = async ({ text, registry = [] }) => {
     const template = parseWithTemplate({ text, registry }); // null when none matched or it failed
 
     let result = template ? mergeResults(template, rules) : rules;
+    result.hints = { ...(rules.hints ?? {}), ...(result.hints ?? {}) };
 
     if (shouldTryAi(result)) {
         try {

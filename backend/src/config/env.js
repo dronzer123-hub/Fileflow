@@ -1,3 +1,4 @@
+import os from "node:os";
 
 import dotenv from "dotenv";
 
@@ -88,7 +89,7 @@ const env = Object.freeze({
   OCR_RENDER_SCALE: numberEnv("OCR_RENDER_SCALE", 3),
   MIN_TEXT_CHARS_PER_PAGE: numberEnv("MIN_TEXT_CHARS_PER_PAGE", 50),
   OCR_CONFIDENCE_FLOOR: numberEnv("OCR_CONFIDENCE_FLOOR", 0.6),
-  OCR_WORKERS: numberEnv("OCR_WORKERS", 1),
+  OCR_WORKERS: numberEnv("OCR_WORKERS", Math.min(6, Math.max(1, os.availableParallelism() - 1))),
   OCR_RECYCLE_AFTER_PAGES: numberEnv("OCR_RECYCLE_AFTER_PAGES", 50),
 
   OCR_PREPROCESS_DENOISE: booleanEnv("OCR_PREPROCESS_DENOISE", false),

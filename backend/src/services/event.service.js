@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { JobEvent } from "../models/JobEvent.js";
 import { logger } from "../utils/logger.js";
 
@@ -21,6 +22,24 @@ const cleanMetadata = (metadata) => {
     }
 };
 
+// While a job is being processed, its history entries are collected in memory and written with ONE
+// insert at the end, instead of one database round trip per entry (9 round trips x 150 ms = over a
+// second of waiting per job on a hosted database).
+const buffers = new AsyncLocalStorage();
+
+export const withBufferedEvents = async (fn) => {
+    const buffer = [];
+    try {
+        return await buffers.run(buffer, fn);
+    } finally {
+        if (buffer.length > 0) {
+            await JobEvent.insertMany(buffer, { ordered: false }).catch((error) =>
+                logger.error({ err: error }, "Failed to record job events")
+            );
+        }
+    }
+};
+
 /**
  * Adds one entry to a job's history.
  * Never throws: a failed history write must not break upload or processing.
@@ -28,12 +47,19 @@ const cleanMetadata = (metadata) => {
  */
 export const recordEvent = async (jobId, type, message, metadata = {}) => {
     try {
-        return await JobEvent.create({
+        const entry = {
             job: jobId,
             type,
             message: String(message ?? "").slice(0, MAX_MESSAGE_LENGTH),
             metadata: cleanMetadata(metadata),
-        });
+            createdAt: new Date(),
+        };
+        const buffer = buffers.getStore();
+        if (buffer) {
+            buffer.push(entry);
+            return entry;
+        }
+        return await JobEvent.create(entry);
     } catch (error) {
         logger.error({ err: error, jobId, type }, "Failed to record job event");
         return null;

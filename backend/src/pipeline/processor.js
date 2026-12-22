@@ -1,11 +1,12 @@
 import { UnrecoverableError } from "bullmq";
 import { Job } from "../models/Job.js";
 import { ExtractionResult } from "../models/ExtractionResult.js";
-import { recordEvent } from "../services/event.service.js";
+import { recordEvent, withBufferedEvents } from "../services/event.service.js";
 import { ApiError } from "../utils/ApiError.js";
 import { PermanentJobError } from "../utils/jobErrors.js";
 import { logger } from "../utils/logger.js";
 import { handleInvoice } from "./invoiceHandler.js";
+import { handleCsv } from "./csvHandler.js";
 
 /*
  * A handler receives { job, log } and returns one object with any of these keys:
@@ -17,7 +18,7 @@ import { handleInvoice } from "./invoiceHandler.js";
  */
 const HANDLERS = {
     invoice_extraction: handleInvoice,
-    // csv_import: add a handler here when you build milestone M7
+    csv_import: handleCsv,
 };
 
 const REVIEW_THRESHOLD = Number(process.env.REVIEW_CONFIDENCE_THRESHOLD) || 0.7;
@@ -68,7 +69,9 @@ const userMessage = (error) =>
             ? "The extracted data could not be saved because it was invalid."
             : "An unexpected error occurred while processing this file.";
 
-export const processJob = async (queueJob) => {
+export const processJob = (queueJob) => withBufferedEvents(() => processJobInner(queueJob));
+
+const processJobInner = async (queueJob) => {
     const { jobId } = queueJob.data;
     const log = logger.child({ jobId, queueJobId: queueJob.id });
 

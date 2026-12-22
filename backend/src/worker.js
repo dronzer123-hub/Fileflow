@@ -8,12 +8,16 @@ import { Job } from "./models/Job.js";
 import { recordEvent } from "./services/event.service.js";
 import { processJob } from "./pipeline/processor.js";
 import { shutdownOcrEngine } from "./pipeline/ocr/ocrEngine.js";
+import { PIPELINE_VERSION } from "./pipeline/version.js";
 import { logger } from "./utils/logger.js";
 import { sweepStaleTempDirs } from "./utils/tempFiles.js";
 
 // Jobs processed at the same time by THIS worker process. Text PDFs are light, OCR is heavy:
-// default is half the CPU cores (at least 2, at most 8). Start more worker processes to scale further.
-const DEFAULT_CONCURRENCY = Math.min(8, Math.max(2, Math.floor(os.availableParallelism() / 2)));
+// default = OCR engines + 2. Start more worker processes (other terminals / machines) to scale further.
+// Jobs wait for a free OCR engine, so we run a little more jobs than engines: the extras overlap
+// their database / storage time with the OCR of the others.
+const OCR_POOL = Number(process.env.OCR_WORKERS) || Math.min(6, Math.max(1, os.availableParallelism() - 1));
+const DEFAULT_CONCURRENCY = OCR_POOL + 2;
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY) || DEFAULT_CONCURRENCY;
 const SHUTDOWN_TIMEOUT_MS = Number(process.env.SHUTDOWN_TIMEOUT_MS) || 60000; // normal stop: let running jobs finish
 const FATAL_SHUTDOWN_TIMEOUT_MS = 10000; // after a crash: do not wait for anything
@@ -96,7 +100,7 @@ const start = async () => {
         logger.error({ err: error }, "Worker error");
     });
 
-    logger.info({ queue: QUEUE_NAME, concurrency: CONCURRENCY }, "Worker started");
+    logger.info({ queue: QUEUE_NAME, concurrency: CONCURRENCY, ocrEngines: OCR_POOL, pipelineVersion: PIPELINE_VERSION }, "Worker started");
 };
 
 /**

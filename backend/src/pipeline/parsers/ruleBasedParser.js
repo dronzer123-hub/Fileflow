@@ -1,5 +1,6 @@
 import { LABELS, CURRENCY_CODES, CURRENCY_SYMBOLS } from "./labelDictionary.js";
-import { guessTotal, guessCurrency, guessInvoiceNumber } from "./fallbacks.js";
+import { findTableHeader, parseTableRows, sumTable } from "./tableParser.js";
+import { guessTotal, guessCurrency, guessInvoiceNumber, guessDate } from "./fallbacks.js";
 
 const MAX_LABEL_WORDS = 6;
 const MAX_EXTRAS = 30; // the ExtractionResult model allows 50; stay well under it
@@ -95,6 +96,7 @@ const VALIDATORS = {
         if (text.length < 2 || text.length > 100) return null;
         if ((text.match(/\p{L}/gu) ?? []).length < 2) return null;
         if (DATE_WHOLE.test(text) || AMOUNT_WHOLE.test(text)) return null;
+        if (/@|\bwww\.|\.(?:com|net|org|io|co|in|biz|info)\b/i.test(text)) return null; // an e-mail or web address
         return text;
     },
 };
@@ -128,7 +130,11 @@ const isLabelBoundary = (line, start, end) => {
     const before = line.slice(0, start);
     if (/^[^\p{L}\p{N}]{0,3}$/u.test(before)) return true;
     if (/(?:\s{2,}|\t|\|)$/.test(before)) return true;
-    if (/^\s*:/.test(line.slice(end))) return !/\p{L}\s+$/u.test(before); // "Sub Total:" must not become "Total:"
+    if (/^\s*:/.test(line.slice(end))) {
+        // OCR often puts stray marks before a label ("“eee Seller:"): a mark followed by a short junk word is not text
+        if (/^[^\p{L}\p{N}\s]{1,3}\s*\p{L}{0,4}\s+$/u.test(before)) return true;
+        return !/\p{L}\s+$/u.test(before); // "Sub Total:" must not become "Total:"
+    }
     return false;
 };
 
@@ -207,20 +213,51 @@ const TITLE_LINES = new Set([
     "credit note", "original", "duplicate", "original for recipient", "duplicate for transporter",
 ]);
 
+const ADDRESS_LINE = /^(?:unit|suite|ste|apt|apartment|floor|flat|plot|room|po box|p\.o\.|block)\b|\b\d{1,6}\s+[\p{L}.'-]+(?:\s+[\p{L}.'-]+)?\s+(?:street|st|road|rd|avenue|ave|lane|ln|blvd|boulevard|drive|dr|way|court|ct|nagar|marg)\b\.?|\b[A-Z]\d[A-Z]\s?\d[A-Z]\d\b|\(\d{3}\)\s*\d{3}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b|\b\d{5,6}\b|^[\p{L} .'-]{2,30},?\s+[A-Z]{2}\s+\d{5}/iu;
+const COMPANY_WORD = /\b(?:inc|incorporated|ltd|limited|llc|llp|corp|corporation|co|company|gmbh|pvt|pty|plc|ag|sa|bv|traders|enterprises?|industries|solutions|services|interiors|group|associates|technologies|systems|stores?|mart|foundation|trust|hostel|library|consulting)\b\.?/i;
+const SECTION_HEAD = /^(?:invoice\s+to|bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|customer|client|buyer|deliver(?:y)?\s+to)\b/i;
+
 const guessVendorFromTopLines = (lines, hitsByLine) => {
+    // The part of a line before its first label: "Rocket Freight Inc      Invoice # 90417" -> "Rocket Freight Inc"
+    const headOf = (text, i) => {
+        const first = hitsByLine[i][0];
+        if (!first) return text;
+        return first.start > 2 ? text.slice(0, first.start).split(COLUMN_GAP)[0].trim() : "";
+    };
+    // Junk after the company word, from a heading printed beside it ("... LLC ICE") is dropped
+    const tidy = (text) => {
+        const m = [...text.matchAll(new RegExp(COMPANY_WORD.source, "gi"))].pop();
+        if (!m) return text;
+        const cut = m.index + m[0].length;
+        return text.slice(cut).trim().length <= 4 ? text.slice(0, cut) : text;
+    };
+    const eligible = (text, i) =>
+        text && text.length >= 3 && text.length <= 80 &&
+        text.split(/\s+/).length <= 8 && !/[.!?]$/.test(text) && !/@|https?:|www\./i.test(text) &&
+        !TITLE_LINES.has(normalizeLabel(text)) && (text.match(/\p{L}/gu) ?? []).length >= 3 &&
+        !DATE_REGEX.test(text) && !AMOUNT_WHOLE.test(text) && !ADDRESS_LINE.test(text) && !SECTION_HEAD.test(text) &&
+        !/\d{5,}/.test(text);
+
+    // 1. the first top line that looks like a company name (Inc, Ltd, GmbH ...), skipping "Invoice to" blocks
+    let seenTop = 0;
+    for (let i = 0; i < lines.length && seenTop < 25; i++) {
+        if (!lines[i]) continue;
+        seenTop++;
+        if (SECTION_HEAD.test(lines[i])) { i += 1; continue; }
+        const head = tidy(headOf(lines[i], i));
+        if (eligible(head, i) && COMPANY_WORD.test(head)) {
+            return { raw: head.replace(/[\s,;:.\-]+$/, ""), confidence: 0.5, line: i + 1, label: null, source: "company-line-guess" };
+        }
+    }
+
     let seen = 0;
     for (let i = 0; i < lines.length && seen < 12; i++) {
         const text = lines[i];
         if (!text) continue;
         seen++;
-        if (hitsByLine[i].length > 0) continue;
-        if (text.length < 3 || text.length > 80) continue;
-        if (text.split(/\s+/).length > 8 || /[.!?]$/.test(text)) continue; // a sentence, not a company name
-        if (/@|https?:|www\.|\d{5,}/i.test(text)) continue;
-        if (TITLE_LINES.has(normalizeLabel(text))) continue;
-        if ((text.match(/\p{L}/gu) ?? []).length < 3) continue;
-        if (DATE_REGEX.test(text) || AMOUNT_WHOLE.test(text)) continue;
-        return { raw: text, confidence: 0.35, line: i + 1, label: null, source: "first-line-guess" };
+        const head = tidy(headOf(text, i));
+        if (!eligible(head, i)) continue;
+        return { raw: head, confidence: 0.35, line: i + 1, label: null, source: "first-line-guess" };
     }
     return null;
 };
@@ -241,6 +278,11 @@ export const parseWithRules = ({ text, registry = [] }) => {
     );
     const hitsByLine = lines.map((line) => (line ? findHits(line, index, maxWords) : []));
 
+    // The header row of an items table ("Description  Price  Qty  Total") is not a "Total:" label
+    const rawLines = String(text ?? "").split(/\r?\n/); // untrimmed: the table parser reads columns by position
+    const tableHeader = findTableHeader(rawLines);
+    if (tableHeader) hitsByLine[tableHeader.index] = [];
+
     const nextNonEmpty = (from) => {
         for (let i = from + 1; i <= Math.min(from + 2, lines.length - 1); i++) if (lines[i]) return i;
         return -1;
@@ -252,6 +294,15 @@ export const parseWithRules = ({ text, registry = [] }) => {
     const record = (hit, value, source, lineIndex) => {
         const entry = hit.entry;
         if (!value) return;
+
+        if (entry.type === "core" && entry.field === "totalAmount" && hit.full && source === "same-line") {
+            const cells = hit.full.split(COLUMN_GAP).map((c) => VALIDATORS.totalAmount(c.trim())).filter(Boolean);
+            if (cells.length >= 2) {
+                const numbers = cells.map(amountToNumber);
+                const last = numbers[numbers.length - 1];
+                if (Number.isFinite(last) && numbers.every((n) => !(n > last))) value = cells[cells.length - 1];
+            }
+        }
 
         if (entry.type === "core") {
             const raw = VALIDATORS[entry.field](value);
@@ -279,7 +330,11 @@ export const parseWithRules = ({ text, registry = [] }) => {
         // Values on the same line: from the end of a label up to the start of the next label
         hits.forEach((hit, hi) => {
             const stop = hits[hi + 1]?.start ?? line.length;
-            hit.value = cleanValue(line.slice(hit.valueStart, Math.max(stop, hit.valueStart)));
+            const rawValue = line.slice(hit.valueStart, Math.max(stop, hit.valueStart));
+            hit.value = cleanValue(rawValue);
+            hit.full = rawValue;
+            // "Seller:   Client:" - the next cell is another heading, so the real value is on the next line
+            if (/^[\p{L}][\p{L} ]{0,25}:\s*$/u.test(hit.value + (/:\s*$/.test(rawValue.trim()) ? ":" : ""))) hit.value = "";
         });
 
         const allEmpty = hits.every((hit) => !hit.value);
@@ -326,13 +381,24 @@ export const parseWithRules = ({ text, registry = [] }) => {
     }
 
     // Label-less fallbacks: only for fields the label parser did not find
+    const tableRows = tableHeader ? parseTableRows(rawLines, tableHeader) : [];
+
     if (!core.totalAmount) {
         const guess = guessTotal(lines);
-        if (guess) {
+        const tableSum = sumTable(tableRows);
+        // A weak guess (no "total"-like word near it) loses to the sum of a real items table
+        if (guess && !(guess.confidence <= 0.4 && tableSum !== null)) {
             core.totalAmount = guess;
             if (!core.currency && guess.currency) {
                 core.currency = { raw: guess.currency, confidence: Math.min(guess.confidence + 0.15, 0.8), line: guess.line, label: null, source: "amount-guess" };
             }
+        }
+    }
+    if (!core.totalAmount) {
+        // No printed total: add up the table. Low confidence, so a person checks it.
+        const sum = sumTable(tableRows);
+        if (sum !== null && sum > 0) {
+            core.totalAmount = { raw: String(sum), confidence: 0.4, line: tableHeader.index + 1, label: "sum of line items", source: "table-sum" };
         }
     }
     if (!core.currency) {
@@ -342,6 +408,10 @@ export const parseWithRules = ({ text, registry = [] }) => {
     if (!core.invoiceNumber) {
         const guess = guessInvoiceNumber(lines);
         if (guess) core.invoiceNumber = guess;
+    }
+    if (!core.invoiceDate) {
+        const guess = guessDate(lines);
+        if (guess) core.invoiceDate = guess;
     }
 
     if (!core.vendorName) {
@@ -376,5 +446,14 @@ export const parseWithRules = ({ text, registry = [] }) => {
         }
     });
 
-    return { parserUsed: "rule-based", core, extras: extras.slice(0, MAX_EXTRAS), lineItems: [] };
+    // "ND 14571": a US address. Slash dates in such a document are month-first.
+    const US_STATES = "AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY";
+    const hints = new RegExp(`,\\s*(?:${US_STATES})\\s+\\d{5}(?:-\\d{4})?\\b`).test(String(text ?? ""))
+        ? { dateOrder: "MDY" }
+        : {};
+
+    return {
+        parserUsed: "rule-based", core, extras: extras.slice(0, MAX_EXTRAS), hints,
+        lineItems: tableRows.map((r) => ({ description: r.description, quantity: r.quantity ?? undefined, unitPrice: r.unitPrice ?? undefined, amount: r.amount ?? undefined })),
+    };
 };

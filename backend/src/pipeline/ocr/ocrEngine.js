@@ -137,6 +137,7 @@ export const recognizeImage = async ({
     attempt = 1,
     includeBoxes = false,
     timeoutMs = ocrConfig.timeoutPerPageMs,
+    pageSegMode = null, // "6" = one block of text. Null keeps the engine's automatic layout analysis.
 }) => {
     const slot = await acquire();
     const startedAt = Date.now();
@@ -144,7 +145,14 @@ export const recognizeImage = async ({
     let timedOut = false;
 
     try {
-        const work = slot.worker.recognize(imagePath, {}, { text: true, blocks: true });
+        const work = (async () => {
+            if (pageSegMode) await slot.worker.setParameters({ tessedit_pageseg_mode: String(pageSegMode) });
+            try {
+                return await slot.worker.recognize(imagePath, {}, { text: true, blocks: true });
+            } finally {
+                if (pageSegMode) await slot.worker.setParameters({ tessedit_pageseg_mode: "3" }).catch(() => {});
+            }
+        })();
         work.catch(() => {}); // if we time out first, the late rejection from the killed worker must not crash Node
 
         const timeout = new Promise((_, reject) => {

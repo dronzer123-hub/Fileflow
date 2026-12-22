@@ -69,6 +69,13 @@ export const preprocessImage = async ({ inputPath, outputDir, name, options = oc
         pipeline = pipeline.normalise({ lower: 1, upper: 99 }); // stretch contrast, ignoring the extreme 1% at each end
         steps.push("stretch contrast");
 
+        // Pale grey headings (common on modern invoice templates) fall below the engine's own cut-off and
+        // vanish. Mapping the 50%-100% grey range onto 0%-100% makes them dark enough to be read; black text is unchanged.
+        if (options.liftLight) {
+            pipeline = pipeline.linear(2, -255);
+            steps.push("darken light grey text");
+        }
+
         if (options.sharpen) {
             pipeline = pipeline.sharpen({ sigma: 1 });
             steps.push("sharpen");

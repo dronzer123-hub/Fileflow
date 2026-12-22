@@ -112,7 +112,7 @@ const buildDate = (year, month, day) => {
 };
 
 // Returns { date: Date, ambiguous: boolean } or null
-export const parseDate = (text) => {
+export const parseDate = (text, defaultOrder = DATE_ORDER) => {
     const value = cleanText(text);
     let m;
 
@@ -139,7 +139,7 @@ export const parseDate = (text) => {
         else if (b > 12 && a <= 12) order = "MDY";
         else if (a > 12 && b > 12) return null;
         else {
-            order = DATE_ORDER;
+            order = defaultOrder;
             ambiguous = a !== b;
         }
         const date = order === "DMY" ? buildDate(year, b, a) : buildDate(year, a, b);
@@ -184,7 +184,7 @@ const camelKey = (label) => {
 };
 
 // ---------------------------------------------------------------- core fields
-const normalizeCore = (core = {}) => {
+const normalizeCore = (core = {}, hints = {}) => {
     const fields = {
         invoiceNumber: null, invoiceDate: null, vendorName: null, totalAmount: null, currency: null,
     };
@@ -205,7 +205,7 @@ const normalizeCore = (core = {}) => {
     }
 
     if (core.invoiceDate) {
-        const parsed = parseDate(core.invoiceDate.raw);
+        const parsed = parseDate(core.invoiceDate.raw, process.env.DATE_ORDER ? DATE_ORDER : hints.dateOrder === "MDY" ? "MDY" : DATE_ORDER);
         if (parsed) {
             give(
                 "invoiceDate",
@@ -358,7 +358,7 @@ const normalizeLineItems = (rows = []) => {
 
 
 export const normalizeInvoice = ({ parsed, registry = [] }) => {
-    const { fields, fieldConfidence } = normalizeCore(parsed?.core);
+    const { fields, fieldConfidence } = normalizeCore(parsed?.core, parsed?.hints);
     return {
         fields,
         fieldConfidence,

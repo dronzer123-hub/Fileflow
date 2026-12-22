@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -94,12 +95,14 @@ export const ocrConfig = Object.freeze({
     renderScale: readNumber("OCR_RENDER_SCALE", 3, { min: 1, max: 6 }), // PDF page -> image, multiple of 72 dpi
     minCharsPerPage: readNumber("MIN_TEXT_CHARS_PER_PAGE", 50, { min: 0, integer: true }),
     confidenceFloor, // 0..1
-        poolSize: readNumber("OCR_WORKERS", 1, { min: 1, max: 4, integer: true }), // Tesseract workers per worker process
+        // Tesseract workers per worker process = one per CPU core (leave one for everything else), at most 6
+    poolSize: readNumber("OCR_WORKERS", Math.min(6, Math.max(1, os.availableParallelism() - 1)), { min: 1, max: 16, integer: true }),
     recycleAfterPages: readNumber("OCR_RECYCLE_AFTER_PAGES", 50, { min: 1, integer: true }), // then replace the worker
         // Image preprocessing (pipeline/ocr/imagePreprocessor.js). Always on: rotate, grayscale,
     // contrast stretch, resize. The three below are OFF by default: switch on one at a time and
     // compare results, because on clean scans they can make recognition WORSE.
     preprocess: Object.freeze({
+        liftLight: process.env.OCR_PREPROCESS_LIFT_LIGHT !== "false", // on by default
         denoise: readFlag("OCR_PREPROCESS_DENOISE"),
         sharpen: readFlag("OCR_PREPROCESS_SHARPEN"),
         threshold: readFlag("OCR_PREPROCESS_THRESHOLD"),

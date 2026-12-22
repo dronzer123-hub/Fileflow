@@ -4,16 +4,43 @@ import { withTempDir } from "../../utils/tempFiles.js";
 import { preprocessImage } from "../ocr/imagePreprocessor.js";
 import { recognizeImage } from "../ocr/ocrEngine.js";
 import { postProcessOcrText } from "../ocr/ocrPostProcessor.js";
+import sharp from "sharp";
+import path from "node:path";
 import { renderPdfToImages } from "../ocr/pdfToImages.js";
 
 const round3 = (n) => Math.round(n * 1000) / 1000;
 const pageSeparator = (pageNumber, total) => `\n\n-- page ${pageNumber} of ${total} --\n\n`;
 
+// Does the text already contain an invoice / receipt / bill number?
+const HAS_NUMBER = /\b(?:invoice|receipt|bill|memo|voucher|inv)\b[^\n]{0,12}?[A-Z0-9-]*\d{2,}/i;
+
+// Big headings between ruled lines ("INVOICE 953988") are sometimes skipped by the page layout analysis.
+// When no invoice number was found, the top fifth of the page is read again as a single block of text.
+const rescueHeader = async ({ preparedPath, dir, pageNumber, attempt, text }) => {
+    try {
+        const { width, height } = await sharp(preparedPath).metadata();
+        if (!width || !height) return text;
+        const band = path.join(dir, `band-${pageNumber}.png`);
+        await sharp(preparedPath).extract({ left: 0, top: 0, width, height: Math.round(height * 0.2) }).toFile(band);
+        const again = await recognizeImage({ imagePath: band, attempt, pageSegMode: 6 });
+        const known = new Set(text.split("\n").map((l) => l.replace(/\s+/g, " ").trim().toLowerCase()));
+        const fresh = again.text.split("\n").map((l) => l.trim()).filter((l) => l && !known.has(l.replace(/\s+/g, " ").toLowerCase()));
+        const useful = fresh.filter((l) => HAS_NUMBER.test(l));
+        return useful.length ? `${useful.join("\n")}\n${text}` : text;
+    } catch {
+        return text; // the rescue is optional
+    }
+};
+
 // OCR one page image: preprocess -> recognize -> clean up the text
 const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
     const prepared = await preprocessImage({ inputPath: imagePath, outputDir: dir, name: `page-${String(pageNumber).padStart(3, "0")}` });
     const recognized = await recognizeImage({ imagePath: prepared.path, attempt });
-    const cleaned = postProcessOcrText(recognized.text);
+    let pageText = recognized.text;
+    if (pageNumber === 1 && !HAS_NUMBER.test(pageText)) {
+        pageText = await rescueHeader({ preparedPath: prepared.path, dir, pageNumber, attempt, text: pageText });
+    }
+    const cleaned = postProcessOcrText(pageText);
 
     return {
         pageNumber,

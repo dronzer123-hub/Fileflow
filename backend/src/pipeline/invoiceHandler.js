@@ -1,6 +1,7 @@
 import { withLocalFile } from "../services/storage.service.js";
 import { recordEvent } from "../services/event.service.js";
 import { PermanentJobError } from "../utils/jobErrors.js";
+import { PIPELINE_VERSION } from "./version.js";
 import { getFieldRegistry } from "./fieldRegistry.js";
 import { extractContent } from "./extractors/index.js";
 import { parseInvoice } from "./parsers/index.js";
@@ -46,6 +47,7 @@ export const handleInvoice = async ({ job, log }) => {
     }
 
     await recordEvent(job._id, "text_extracted", "Text extracted from the file.", {
+        pipelineVersion: PIPELINE_VERSION,
         method: extracted.method,
         characters: text.length,
         pages: extracted.pageCount,
