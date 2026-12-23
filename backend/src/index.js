@@ -1,3 +1,4 @@
+import "dotenv/config"; // must be first: the Redis, storage and limit settings are read while other files load
 
 import { app } from "./app.js";
 import { connectDB, disconnectDB } from "./db/index.js";

@@ -1,4 +1,4 @@
-import { JOB_STATUSES, JOB_TYPES, JOB_TYPE_LABELS, SORT_OPTIONS, STATUS_META } from "../utils/constants.js";
+import { JOB_STATUSES, JOB_TYPES, JOB_TYPE_LABELS, SEARCH_FIELD_OPTIONS, SORT_OPTIONS, STATUS_META } from "../utils/constants.js";
 import { SearchIcon, XIcon } from "./icons.jsx";
 
 const selectClass =
@@ -6,16 +6,26 @@ const selectClass =
 
 /** Search box + status / type / sort dropdowns. Controlled: `filters` in, onChange(partial) out. */
 export default function FiltersBar({ filters, onChange, onClear, hasFilters }) {
+    const searchField = SEARCH_FIELD_OPTIONS.find((o) => o.value === filters.searchField) ?? SEARCH_FIELD_OPTIONS[0];
+
     return (
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
+            <select aria-label="Search in" value={searchField.value} onChange={(e) => onChange({ searchField: e.target.value })} className={selectClass}>
+                {SEARCH_FIELD_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                        {o.label}
+                    </option>
+                ))}
+            </select>
+
             <div className="relative flex-1">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-[18px] w-[18px] -translate-y-1/2 text-faint" />
                 <input
                     type="search"
                     value={filters.search}
                     onChange={(e) => onChange({ search: e.target.value })}
-                    placeholder="Search by file name"
-                    aria-label="Search jobs by file name"
+                    placeholder={searchField.placeholder}
+                    aria-label="Search invoices"
                     className="h-10 w-full rounded-lg border border-line-strong bg-surface pr-3 pl-10 text-sm text-ink shadow-sm transition placeholder:text-faint focus:border-brand-solid focus:ring-4 focus:ring-[var(--ring)] focus:outline-none"
                 />
             </div>

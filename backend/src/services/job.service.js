@@ -5,6 +5,8 @@ import { JobEvent } from "../models/JobEvent.js";
 import { ExtractionResult } from "../models/ExtractionResult.js";
 import { User } from "../models/User.js";
 import { recordEvent } from "./event.service.js";
+import { findDuplicates } from "./duplicate.service.js";
+import { matchingJobIds } from "./search.service.js";
 import { deleteFile } from "./storage.service.js";
 import { addProcessingJob } from "../queue/jobQueue.js";
 import { ApiError } from "../utils/ApiError.js";
@@ -69,7 +71,7 @@ const enqueue = async (job) => {
  *  stored    - the result of saveFile(): { storedName, storagePath, sizeBytes }
  *  verified  - the result of verifyUploadedFile(): { category, mimeType }
  */
-export const createJobFromUpload = async ({ ownerId, file, stored, verified }) => {
+export const createJobFromUpload = async ({ ownerId, file, stored, verified, fileHash = null }) => {
     let job;
 
     try {
@@ -79,6 +81,7 @@ export const createJobFromUpload = async ({ ownerId, file, stored, verified }) =
             storedName: stored.storedName,
             storagePath: stored.storagePath,
             sizeBytes: stored.sizeBytes,
+            fileHash,
             mimeType: verified.mimeType,
             jobType: jobTypeForCategory(verified.category),
             status: "queued",
@@ -141,16 +144,33 @@ const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const isObjectId = (value) => mongoose.isValidObjectId(value) && String(value).length === 24;
 
-/**
- * The caller's jobs, newest first by default.
- *   ownerId (required), page, limit, status?, jobType?, search? (part of the file name), sort?
- * Returns { items, total, page, limit, totalPages }
- */
-export const listJobs = async ({ ownerId, page = 1, limit = 10, status, jobType, search, sort = "newest" }) => {
+// The dashboard's filters, shared by the list and the export so both always mean the same thing
+export const buildJobFilter = async ({ ownerId, status, jobType, search, searchField = "all" }) => {
     const filter = { owner: ownerId }; // ALWAYS present: this is what keeps users apart
     if (status) filter.status = status;
     if (jobType) filter.jobType = jobType;
-    if (search) filter.originalName = { $regex: escapeRegex(search), $options: "i" };
+    if (search) {
+        const byName = { originalName: { $regex: escapeRegex(search), $options: "i" } };
+        if (searchField === "fileName") {
+            Object.assign(filter, byName);
+        } else {
+            // anything read from the invoice; "all" also looks at the file name
+            const ownJobs = await Job.distinct("_id", filter);
+            const inData = { _id: { $in: await matchingJobIds(ownJobs, search, searchField) } };
+            if (searchField === "all") filter.$or = [byName, inData];
+            else Object.assign(filter, inData);
+        }
+    }
+    return filter;
+};
+
+/**
+ * The caller's jobs, newest first by default.
+ *   ownerId (required), page, limit, status?, jobType?, search? (file name or any extracted value), sort?
+ * Returns { items, total, page, limit, totalPages }
+ */
+export const listJobs = async ({ ownerId, page = 1, limit = 10, status, jobType, search, searchField, sort = "newest" }) => {
+    const filter = await buildJobFilter({ ownerId, status, jobType, search, searchField });
 
     const direction = sort === "oldest" ? 1 : -1;
 
@@ -182,7 +202,10 @@ export const getJobDetail = async ({ jobId, ownerId }) => {
         JobEvent.find({ job: job._id }).sort({ createdAt: 1, _id: 1 }).lean(),
     ]);
 
-    return { job, result, events };
+    const duplicates = await findDuplicates({ ownerId, job, result });
+    delete job.fileHash; // internal only
+
+    return { job, result, events, duplicates };
 };
 
 /**

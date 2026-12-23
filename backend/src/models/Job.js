@@ -41,6 +41,12 @@ const jobSchema = new Schema(
             default: null,
         },
 
+        // SHA-256 of the file's bytes: an identical upload is a duplicate
+        fileHash: {
+            type: String,
+            default: null,
+        },
+
         // Processing
         jobType: {
             type: String,
@@ -84,6 +90,7 @@ const jobSchema = new Schema(
 
 
 jobSchema.index({ owner: 1, createdAt: -1 });
+jobSchema.index({ owner: 1, fileHash: 1 });
 jobSchema.index({ owner: 1, batchId: 1 }, { sparse: true });
 jobSchema.index({ owner: 1, status: 1 });
 

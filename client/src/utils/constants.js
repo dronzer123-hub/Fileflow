@@ -48,6 +48,29 @@ export const JOB_TYPE_LABELS = {
 // ---------------------------------------------------------------- list screen
 export const PAGE_SIZE = 10; // the API default
 export const MAX_PAGE_SIZE = 50; // the API refuses more than this
+// "Search in" choices (server: services/search.service.js). The placeholder shows what to type.
+export const SEARCH_FIELD_OPTIONS = [
+    { value: "all", label: "All fields", placeholder: "Search vendor, invoice no., tax ID, amount, date…" },
+    { value: "vendor", label: "Vendor", placeholder: "Vendor name, e.g. Sharma Traders" },
+    { value: "invoiceNumber", label: "Invoice number", placeholder: "Invoice number, e.g. ST/2026/0142" },
+    { value: "taxId", label: "Tax ID", placeholder: "GSTIN, PAN or VAT number" },
+    { value: "amount", label: "Total amount", placeholder: "Exact total, e.g. 13700" },
+    { value: "date", label: "Invoice date", placeholder: "Full date, e.g. 14/11/2026" },
+    { value: "currency", label: "Currency", placeholder: "Currency code, e.g. INR" },
+    { value: "lineItem", label: "Line item", placeholder: "Item description, e.g. toner" },
+    { value: "fileName", label: "File name", placeholder: "Part of the file name" },
+];
+// Export dialog
+export const PERIOD_OPTIONS = [
+    { value: "all", label: "All dates" },
+    { value: "after", label: "On or after a date" },
+    { value: "before", label: "On or before a date" },
+    { value: "between", label: "Between two dates" },
+    { value: "thisMonth", label: "This month" },
+    { value: "lastMonth", label: "Last month" },
+    { value: "thisFy", label: "This financial year (Apr–Mar)" },
+    { value: "lastFy", label: "Last financial year (Apr–Mar)" },
+];
 export const SORT_OPTIONS = [
     { value: "newest", label: "Newest first" },
     { value: "oldest", label: "Oldest first" },

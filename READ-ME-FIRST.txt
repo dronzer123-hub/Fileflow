@@ -1,10 +1,14 @@
-FileFlow fix pack 4 (includes packs 2 and 3). Copy the backend folder over your project, same paths, overwrite.
+FileFlow: Excel/CSV export, duplicate detection, search across invoice fields, "Search in" dropdown, export options
 
-1. In backend\.env DELETE if present:  OCR_WORKERS=1   WORKER_CONCURRENCY=1
-2. STOP the worker (Ctrl+C) and start it again. Then restart the API too.
-   The worker terminal must print:  Worker started ... pipelineVersion: "2026-12-22.3"
-   If it does not show that version, the old code is still running.
-3. Upload again (old jobs are not recalculated).
+1. Unzip over your project folder (same paths, overwrite).
+2. In the backend folder run:   npm install
+3. Restart the API and the worker. The worker must print pipelineVersion "2026-12-23.3".
+4. Restart the client (npm run dev).
 
-If a file still fails, run this in the backend folder and send me the .diagnose.txt it creates:
-   node scripts/diagnose.js "C:\path\to\the\invoice.jpg"
+Notes
+- "Identical file" duplicates are only detected for files uploaded from now on.
+  "Same invoice" duplicates and search work on your old uploads too.
+- Export covers Completed and Needs review invoices and follows the dashboard filters.
+  Excel has two sheets (Invoices, Line items); CSV has one row per invoice.
+- Use the dropdown left of the search box to search one field. Amount needs the exact total and date the full date.
+- The Export button opens options: dates, amount range, status, row order, skip duplicate copies.

@@ -7,6 +7,7 @@ import { PermanentJobError } from "../utils/jobErrors.js";
 import { logger } from "../utils/logger.js";
 import { handleInvoice } from "./invoiceHandler.js";
 import { handleCsv } from "./csvHandler.js";
+import { findDuplicates } from "../services/duplicate.service.js";
 
 /*
  * A handler receives { job, log } and returns one object with any of these keys:
@@ -52,6 +53,20 @@ const saveResult = async (jobId, output) => {
         runValidators: true,
         setDefaultsOnInsert: true,
     });
+};
+
+// A second copy of an invoice must not slip through as "completed": someone has to look at it.
+// The check is a warning, so its own failure never fails the job.
+const duplicateWarnings = async ({ job, output, log }) => {
+    try {
+        const [first] = await findDuplicates({ ownerId: job.owner, job, result: output, earlierOnly: true });
+        if (!first) return [];
+        const what = first.reason === "same_file" ? "This exact file" : "This invoice";
+        return [`${what} seems to have been uploaded before, as "${first.originalName.slice(0, 100)}".`];
+    } catch (error) {
+        log.warn({ err: error }, "Could not check for duplicates");
+        return [];
+    }
 };
 
 // Errors that retrying cannot fix
@@ -104,7 +119,7 @@ const processJobInner = async (queueJob) => {
         const output = await handler({ job, log });
 
         // 3. Decide the final status
-        const validationErrors = output.validationErrors ?? [];
+        const validationErrors = [...(output.validationErrors ?? []), ...(await duplicateWarnings({ job, output, log }))];
         const confidence = typeof output.confidence === "number" ? output.confidence : 0;
         const needsReview =
             output.needsReview === true || validationErrors.length > 0 || confidence < REVIEW_THRESHOLD;
@@ -117,7 +132,7 @@ const processJobInner = async (queueJob) => {
 
         const durationMs = Date.now() - startedAt;
         if (needsReview) {
-            await recordEvent(job._id, "validation_failed", "Needs review: the extraction was not certain enough.", {
+            await recordEvent(job._id, "validation_failed", "Needs review: check the extracted values and any warnings.", {
                 confidence,
                 errors: validationErrors,
                 durationMs,

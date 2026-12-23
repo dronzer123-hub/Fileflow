@@ -5,7 +5,7 @@
 const MAX_INVOICE_NUMBER_LENGTH = 60;
 const MAX_TOTAL = 1e12;
 const MAX_FUTURE_DAYS = 30; // invoices are sometimes post-dated a little
-const MAX_AGE_YEARS = 10;
+const MAX_AGE_YEARS = 50;
 
 const MAX_EXTRA_FIELDS = 50;
 const MAX_KEY_LENGTH = 40;

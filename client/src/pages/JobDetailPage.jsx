@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import toast from "react-hot-toast";
 import Button from "../components/Button.jsx";
 import Card from "../components/Card.jsx";
+import DuplicateNotice from "../components/DuplicateNotice.jsx";
 import ErrorBanner from "../components/ErrorBanner.jsx";
 import EventTimeline from "../components/EventTimeline.jsx";
 import ExtractedFieldsForm from "../components/ExtractedFieldsForm.jsx";
@@ -59,7 +60,7 @@ function ConfirmDelete({ name, busy, onCancel, onConfirm }) {
 
 function JobDetail({ id }) {
     const navigate = useNavigate();
-    const { job, result, events, loading, error, notFound, reload, retryLoad } = useJob(id);
+    const { job, result, events, duplicates, loading, error, notFound, reload, retryLoad } = useJob(id);
     const [busy, setBusy] = useState(null); // "retry" | "delete" | "download" | "save"
     const [confirming, setConfirming] = useState(false);
     const [saveError, setSaveError] = useState({ message: null, fields: {} });
@@ -200,6 +201,8 @@ function JobDetail({ id }) {
                             </div>
                         </div>
                     )}
+
+                    <DuplicateNotice duplicates={duplicates} />
 
                     {result && (status === "needs_review" || status === "completed") && (
                         <div>

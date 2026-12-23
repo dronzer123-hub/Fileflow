@@ -4,6 +4,8 @@ import { ApiError } from "../utils/ApiError.js";
 import { verifyUploadedFile } from "../utils/fileTypeDetector.js";
 import { saveFile, deleteFile, getFileStream } from "../services/storage.service.js";
 import * as jobService from "../services/job.service.js";
+import * as exportService from "../services/export.service.js";
+import { hashFile } from "../utils/fileHash.js";
 import crypto from "node:crypto";
 import fsp from "node:fs/promises";
 import { ingestFiles } from "../services/ingest.service.js";
@@ -61,12 +63,14 @@ export const uploadFile = asyncHandler(async (req, res) => {
 
     try {
         const verified = await verifyUploadedFile(req.file); // checks the real type, deletes the file if rejected
+        const fileHash = await hashFile(req.file.path); // before saveFile: with s3 the local copy is removed
         stored = await saveFile(req.file);
         job = await jobService.createJobFromUpload({
             ownerId: req.user._id,
             file: req.file,
             stored,
             verified,
+            fileHash,
         });
     } catch (error) {
         // Safety net: whichever step failed, make sure no orphan file stays on disk.
@@ -162,11 +166,11 @@ export const listJobs = asyncHandler(async (req, res) => {
 });
 
 export const getJob = asyncHandler(async (req, res) => {
-    const { job, result, events } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
+    const { job, result, events, duplicates } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
 
     res.json({
         success: true,
-        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent) },
+        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates },
     });
 });
 
@@ -191,6 +195,20 @@ export const retryJob = asyncHandler(async (req, res) => {
 export const deleteJob = asyncHandler(async (req, res) => {
     await jobService.deleteJob({ jobId: idFrom(req), ownerId: req.user._id });
     res.json({ success: true, message: "Job deleted." });
+});
+
+// ---------------------------------------------------------------- export (Excel / CSV)
+const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export const exportJobs = asyncHandler(async (req, res) => {
+    const { format, ...filters } = req.validated.query;
+    const tables = await exportService.collectExport({ ownerId: req.user._id, ...filters });
+    const body = format === "csv" ? Buffer.from(exportService.toCsv(tables), "utf8") : await exportService.toXlsx(tables);
+
+    res.attachment(`fileflow-invoices-${new Date().toISOString().slice(0, 10)}.${format}`);
+    res.type(format === "csv" ? "text/csv; charset=utf-8" : XLSX_TYPE);
+    res.set("Cache-Control", "private, no-store");
+    res.send(body);
 });
 
 // ---------------------------------------------------------------- download

@@ -7,6 +7,7 @@ import { saveFile, deleteFile } from "./storage.service.js";
 import { addProcessingJobs } from "../queue/jobQueue.js";
 import { LIMITS } from "../config/limits.js";
 import { mapLimit } from "../utils/mapLimit.js";
+import { hashFile } from "../utils/fileHash.js";
 import { logger } from "../utils/logger.js";
 
 const CHUNK_SIZE = 200; // jobs inserted + queued per round trip
@@ -38,8 +39,9 @@ export const ingestFiles = async ({ ownerId, files, batchId = null }) => {
                 const name = cleanOriginalName(file.originalname);
                 try {
                     const verified = await verifyUploadedFile(file); // deletes the file itself when rejected
+                    const fileHash = await hashFile(file.path); // before saveFile: with s3 the local copy is removed
                     const saved = await saveFile(file);
-                    return { name, verified, saved, file };
+                    return { name, verified, saved, file, fileHash };
                 } catch (error) {
                     await deleteFile(file.filename).catch(() => {});
                     rejected.push({ name, reason: error.statusCode ? error.message : "Could not store the file." });
@@ -51,13 +53,14 @@ export const ingestFiles = async ({ ownerId, files, batchId = null }) => {
 
         // 2. all Job documents of this chunk in ONE insert
         const base = Date.now();
-        const docs = stored.map(({ name, verified, saved }) => ({
+        const docs = stored.map(({ name, verified, saved, fileHash }) => ({
             _id: new mongoose.Types.ObjectId(),
             owner: ownerId,
             originalName: name,
             storedName: saved.storedName,
             storagePath: saved.storagePath,
             sizeBytes: saved.sizeBytes,
+            fileHash,
             mimeType: verified.mimeType,
             jobType: jobTypeFor(verified.category),
             status: "queued",

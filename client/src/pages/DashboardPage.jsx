@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import ExportButtons from "../components/ExportButtons.jsx";
 import ErrorBanner from "../components/ErrorBanner.jsx";
 import FiltersBar from "../components/FiltersBar.jsx";
 import JobTable from "../components/JobTable.jsx";
@@ -12,7 +13,7 @@ import { useJobStats, useJobs } from "../hooks/useJobs.js";
 import { ACTIVE_STATUSES, PAGE_SIZE, POLL_INTERVAL_MS } from "../utils/constants.js";
 import { buttonClass } from "../utils/buttonStyles.js";
 
-const DEFAULT_FILTERS = { search: "", status: "", jobType: "", sort: "newest" };
+const DEFAULT_FILTERS = { search: "", searchField: "all", status: "", jobType: "", sort: "newest" };
 
 // Tailwind needs the full class names written out
 const CARDS = [
@@ -50,8 +51,8 @@ export default function DashboardPage() {
     const debouncedSearch = useDebounce(filters.search);
 
     const params = useMemo(
-        () => ({ page, limit: PAGE_SIZE, search: debouncedSearch.trim(), status: filters.status, jobType: filters.jobType, sort: filters.sort }),
-        [page, debouncedSearch, filters.status, filters.jobType, filters.sort],
+        () => ({ page, limit: PAGE_SIZE, search: debouncedSearch.trim(), searchField: filters.searchField, status: filters.status, jobType: filters.jobType, sort: filters.sort }),
+        [page, debouncedSearch, filters.searchField, filters.status, filters.jobType, filters.sort],
     );
 
     const { jobs, pagination, loading, refreshing, error, reload } = useJobs(params);
@@ -72,7 +73,7 @@ export default function DashboardPage() {
         anyActive && !loading && !error,
     );
 
-    const hasFilters = Boolean(filters.search || filters.status || filters.jobType || filters.sort !== "newest");
+    const hasFilters = Boolean(filters.search || filters.searchField !== "all" || filters.status || filters.jobType || filters.sort !== "newest");
     const change = (partial) => {
         setFilters((f) => ({ ...f, ...partial }));
         setPage(1);
@@ -101,10 +102,13 @@ export default function DashboardPage() {
                     <h1 className="text-2xl font-semibold tracking-tight text-ink">Dashboard</h1>
                     <p className="mt-1 text-muted">Welcome back{firstName ? `, ${user.name}` : ""}. Here is what is happening with your invoices.</p>
                 </div>
-                <Link to="/upload" className={buttonClass({ size: "md" })}>
-                    <UploadIcon className="h-4 w-4" />
-                    Upload invoice
-                </Link>
+                <div className="flex flex-wrap gap-2">
+                    <ExportButtons filters={{ search: filters.search.trim(), searchField: filters.searchField, status: filters.status, jobType: filters.jobType, sort: filters.sort }} />
+                    <Link to="/upload" className={buttonClass({ size: "md" })}>
+                        <UploadIcon className="h-4 w-4" />
+                        Upload invoice
+                    </Link>
+                </div>
             </header>
 
             {statsError ? (

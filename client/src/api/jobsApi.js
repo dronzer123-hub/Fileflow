@@ -72,10 +72,16 @@ export const submitReview = async (id, fields) => unwrap(await api.put(`${jobUrl
  * Downloads the original file. Returns { blob, filename }.
  * Use saveBlob(blob, filename) to hand it to the browser.
  */
-export const downloadFile = async (id) => {
+export const downloadFile = (id) => downloadBlob(`${jobUrl(id)}/file`, undefined, "invoice");
+
+/** Excel or CSV of the finished invoices. params: { format: "xlsx" | "csv", status, jobType, search, sort }. */
+export const exportJobs = (params) => downloadBlob("/jobs/export", cleanParams(params), `invoices.${params.format}`);
+
+// GETs a file and reads its name from the headers. Returns { blob, filename }.
+const downloadBlob = async (url, params, fallbackName) => {
     let response;
     try {
-        response = await api.get(`${jobUrl(id)}/file`, { responseType: "blob" });
+        response = await api.get(url, { params, responseType: "blob", timeout: 0 });
     } catch (error) {
         // An error body arrives as a Blob too: turn it back into JSON so getApiError can read the message
         const data = error?.response?.data;
@@ -91,7 +97,7 @@ export const downloadFile = async (id) => {
     const disposition = response.headers?.["content-disposition"] ?? "";
     // Prefer the full UTF-8 name (filename*); the plain filename="..." is only an ASCII fallback
     const match = /filename\*=UTF-8''([^;]+)/i.exec(disposition) ?? /filename="?([^";]+)"?/i.exec(disposition);
-    let filename = "invoice";
+    let filename = fallbackName;
     if (match) {
         const raw = match[1];
         try {

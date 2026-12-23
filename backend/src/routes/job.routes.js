@@ -6,7 +6,7 @@ import { LIMITS } from "../config/limits.js";
 import { ApiError } from "../utils/ApiError.js";
 import { Job } from "../models/Job.js";
 import { validate } from "../middleware/validate.js";
-import { jobIdParamSchema, listJobsQuerySchema } from "../validators/job.schema.js";
+import { exportQuerySchema, jobIdParamSchema, listJobsQuerySchema } from "../validators/job.schema.js";
 import {
     deleteJob,
     downloadFile,
@@ -18,6 +18,7 @@ import {
     uploadBatchFiles,
     uploadZipArchive,
     getBatch,
+    exportJobs,
 } from "../controllers/job.controller.js";
 
 const router = Router();
@@ -55,6 +56,7 @@ const backpressure = async (req, res, next) => {
     }
 };
 const retryLimiter = perUser(30, "Too many retries. Please wait a few minutes.");
+const exportLimiter = perUser(30, "Too many exports. Please wait a few minutes.");
 
 const validId = validate(jobIdParamSchema, "params");
 
@@ -68,6 +70,7 @@ router.get("/", validate(listJobsQuerySchema, "query"), listJobs);
 
 // MUST be before "/:id", or Express reads the word "stats" as a job id
 router.get("/stats", getStats);
+router.get("/export", exportLimiter, validate(exportQuerySchema, "query"), exportJobs);
 
 // ---- one job
 router.get("/:id", validId, getJob);
