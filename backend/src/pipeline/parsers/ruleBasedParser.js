@@ -215,11 +215,12 @@ const TITLE_LINES = new Set([
 
 const ADDRESS_LINE = /^(?:unit|suite|ste|apt|apartment|floor|flat|plot|room|po box|p\.o\.|block)\b|\b\d{1,6}\s+[\p{L}.'-]+(?:\s+[\p{L}.'-]+)?\s+(?:street|st|road|rd|avenue|ave|lane|ln|blvd|boulevard|drive|dr|way|court|ct|nagar|marg)\b\.?|\b[A-Z]\d[A-Z]\s?\d[A-Z]\d\b|\(\d{3}\)\s*\d{3}|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b|\b\d{5,6}\b|^[\p{L} .'-]{2,30},?\s+[A-Z]{2}\s+\d{5}/iu;
 const COMPANY_WORD = /\b(?:inc|incorporated|ltd|limited|llc|llp|corp|corporation|co|company|gmbh|pvt|pty|plc|ag|sa|bv|traders|enterprises?|industries|solutions|services|interiors|group|associates|technologies|systems|stores?|mart|foundation|trust|hostel|library|consulting)\b\.?/i;
-const SECTION_HEAD = /^(?:invoice\s+to|bill(?:ed)?\s+to|ship(?:ped)?\s+to|sold\s+to|customer|client|buyer|deliver(?:y)?\s+to)\b/i;
+const SECTION_HEAD = /^[^\p{L}]{0,4}(?:invoice\s+to|bill(?:ed)?\s*to|ship(?:ped)?\s*to|sold\s+to|customer|client|buyer|deliver(?:y)?\s+to)\b/iu;
 
 const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
     const lines = allLines.slice(0, tableStart ?? allLines.length);
+    const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
     lines.forEach((line, i) => {
         if (!SECTION_HEAD.test(line)) return;
         for (let j = i; j <= i + 4 && lines[j]; j++) lines[j] = "";
@@ -258,7 +259,9 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     }
 
     let seen = 0;
-    for (let i = 0; i < lines.length && seen < 12; i++) {
+    // A page that opens with "Bill To" has no unlabelled seller name below it: what follows is the item table
+    const last = firstSection === -1 ? lines.length : firstSection;
+    for (let i = 0; i < last && seen < 12; i++) {
         const text = lines[i];
         if (!text) continue;
         seen++;
@@ -268,6 +271,13 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
         return { raw: head, confidence: contact ? 0.65 : 0.35, line: i + 1, label: null, source: "first-line-guess" };
     }
     return null;
+};
+
+// Under a "No." or "#" column the first short cell is the row number, which OCR often reads as
+// junk ("1." -> "ik"). It is blanked, keeping every other character in its column.
+const withoutRowNumbers = (lines, header) => {
+    if (!/^\W*(?:no\b|#|s\.?\s?no\b)/i.test(lines[header])) return lines;
+    return lines.map((line, i) => (i > header ? line.replace(/^\s*\S{1,4}(?=\s{2,})/, (m) => " ".repeat(m.length)) : line));
 };
 
 // ---------------------------------------------------------------- the parser
@@ -394,7 +404,7 @@ export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) =
 
     // Label-less fallbacks: only for fields the label parser did not find
     // Rows read column by column from the image are more reliable than rows rebuilt from the page text
-    const tableRows = columnRows?.length ? columnRows : tableHeader ? parseTableRows(rawLines, tableHeader) : [];
+    const tableRows = columnRows?.length ? columnRows : tableHeader ? parseTableRows(withoutRowNumbers(rawLines, tableHeader.index), tableHeader) : [];
 
     if (!core.totalAmount) {
         const guess = guessTotal(lines);
@@ -487,6 +497,6 @@ export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) =
 
     return {
         parserUsed: "rule-based", core, extras: extras.slice(0, MAX_EXTRAS), hints,
-        lineItems: tableRows.map((r) => ({ description: r.description, quantity: r.quantity ?? undefined, unitPrice: r.unitPrice ?? undefined, amount: r.amount ?? undefined })),
+        lineItems: tableRows.map((r) => ({ description: r.description?.replace(/\s+(?:each|pcs)\s+\d{1,2}\s?%(?=\s|$)/i, ""), quantity: r.quantity ?? undefined, unitPrice: r.unitPrice ?? undefined, amount: r.amount ?? undefined })),
     };
 };

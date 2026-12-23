@@ -33,6 +33,35 @@ const rescueHeader = async ({ preparedPath, dir, pageNumber, attempt, text }) =>
     }
 };
 
+// Small header text beside an address block is often garbled in a full-page read ("March & 2020").
+// The top of the page reads far better on its own, so date and number lines are taken from that read.
+const ANY_DATE = /\b(?:\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}|\d{1,2}[\s-]+[A-Za-z]{3,9}\.?,?[\s-]+\d{4}|[A-Za-z]{3,9}\.?\s+\d{1,2},?\s+\d{4})\b/;
+const DATE_LABEL = /\b(?:invoice|due|issue|bill)\s*date\b/i;
+
+const rereadDates = async ({ preparedPath, dir, pageNumber, attempt, text }) => {
+    const readable = text.split("\n").filter((l) => DATE_LABEL.test(l) && ANY_DATE.test(l)).length;
+    if (readable >= 2 || !/\bdate\b/i.test(text)) return text;
+    try {
+        const { width, height } = await sharp(preparedPath).metadata();
+        const band = path.join(dir, `dates-${pageNumber}.png`);
+        await sharp(preparedPath).extract({ left: 0, top: 0, width, height: Math.round(height * 0.3) }).toFile(band);
+        const again = await recognizeImage({ imagePath: band, attempt, pageSegMode: 6, rotate: false });
+        const better = again.text.split("\n").map((l) => l.trim()).filter((l) => DATE_LABEL.test(l) && ANY_DATE.test(l));
+        const lines = text.split("\n");
+        const extra = [];
+        for (const line of better) {
+            // the same printed row starts with the same text in both reads
+            const start = line.slice(0, 12);
+            const at = lines.findIndex((l) => l.trim().startsWith(start));
+            if (at === -1) extra.push(line);
+            else lines[at] = line;
+        }
+        return [...extra, ...lines].join("\n");
+    } catch {
+        return text; // the second read is optional
+    }
+};
+
 // OCR one page image: preprocess -> recognize -> clean up the text
 const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
     const prepared = await preprocessImage({ inputPath: imagePath, outputDir: dir, name: `page-${String(pageNumber).padStart(3, "0")}` });
@@ -41,6 +70,9 @@ const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
     let pageText = recognized.text;
     if (pageNumber === 1 && !HAS_NUMBER.test(pageText)) {
         pageText = await rescueHeader({ preparedPath: prepared.path, dir, pageNumber, attempt, text: pageText });
+    }
+    if (pageNumber === 1) {
+        pageText = await rereadDates({ preparedPath: prepared.path, dir, pageNumber, attempt, text: pageText });
     }
     const cleaned = postProcessOcrText(pageText);
 

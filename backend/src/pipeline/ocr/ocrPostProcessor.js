@@ -114,6 +114,12 @@ export const postProcessOcrText = (rawText, { questionMarkIsRupee = false } = {}
             return start + check.replace(/O/g, "0");
         });
 
+        // A misread "Due date" label ("Bue date", "Que date"): only directly before the word "date"
+        line = line.replace(/\b[BOQ0][uv]e(?=\s+date\b)/gi, (match) => {
+            record({ type: "label-repair", from: match, to: "Due", line: lineNumber });
+            return "Due";
+        });
+
         // Token by token, so the spacing between tokens is preserved exactly
         return line.replace(/\S+/g, (token) => {
             const [, lead, body, trail] = token.match(/^([(\["']*)(.*?)([.,;:)\]"']*)$/);
