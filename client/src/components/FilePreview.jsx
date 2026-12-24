@@ -17,7 +17,7 @@ const kindOf = (blob, name = "") => {
  * Shows the original file. It is fetched through the API (the auth header is needed), turned into a temporary
  * object URL, and that URL is released when the component goes away or the job changes.
  */
-export default function FilePreview({ jobId, fileName }) {
+export default function FilePreview({ jobId, fileName, box = null }) {
     const [state, setState] = useState({ status: "loading", url: null, kind: null, blob: null, filename: null, error: null });
     const [attempt, setAttempt] = useState(0);
 
@@ -64,7 +64,18 @@ export default function FilePreview({ jobId, fileName }) {
     if (state.kind === "image") {
         return (
             <div className={`${frame} flex items-center justify-center overflow-auto p-2`}>
-                <img src={state.url} alt={`Preview of ${fileName ?? "file"}`} className="max-h-full max-w-full rounded-lg object-contain" />
+                {/* the wrapper is exactly as large as the picture, so the box can be placed in percentages */}
+                <div className="relative inline-block max-h-full max-w-full">
+                    <img src={state.url} alt={`Preview of ${fileName ?? "file"}`} className="block max-h-[calc(28rem-1rem)] max-w-full rounded-lg lg:max-h-[max(31rem,calc(100vh-15rem))]" />
+                    {box && (
+                        <span
+                            aria-hidden="true"
+                            data-testid="highlight"
+                            className="pointer-events-none absolute rounded-sm border-2 border-amber-500 bg-amber-400/30"
+                            style={{ left: `calc(${box.x * 100}% - 4px)`, top: `calc(${box.y * 100}% - 3px)`, width: `calc(${box.w * 100}% + 8px)`, height: `calc(${box.h * 100}% + 6px)` }}
+                        />
+                    )}
+                </div>
             </div>
         );
     }

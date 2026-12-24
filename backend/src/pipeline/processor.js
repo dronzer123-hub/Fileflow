@@ -27,10 +27,10 @@ const REVIEW_THRESHOLD = Number(process.env.REVIEW_CONFIDENCE_THRESHOLD) || 0.7;
 const RESULT_FIELDS = [
     "invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency",
     "extraFields", "lineItems", "extractionMethod", "parserUsed",
-    "confidence", "fieldConfidence", "rawText", "ocrInfo", "validationErrors",
+    "confidence", "fieldConfidence", "rawText", "ocrInfo", "validationErrors", "vendorAsRead", "locations",
 ];
 // If the handler did not find these, remove any stale value from an earlier attempt
-const CLEARABLE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency", "ocrInfo"];
+const CLEARABLE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency", "ocrInfo", "vendorAsRead", "locations"];
 
 const MAX_RAW_TEXT = 200000; // same limit as the model
 

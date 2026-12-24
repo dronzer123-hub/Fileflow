@@ -22,6 +22,7 @@ const ocrInfoFrom = (ocr) => ({
     lowConfidencePages: ocr.lowConfidencePages,
     fixCount: ocr.fixCount,
     tableRows: ocr.tableRows,
+    boxes: ocr.boxes,
 });
 
 const lowConfidenceWarning = (ocr) =>

@@ -29,7 +29,21 @@ function formatExtra(f) {
     return showValue(f.value);
 }
 
-function ReadOnly({ result }) {
+// A row whose value was found on the image can be pointed at
+function Row({ name, locate, children }) {
+    const found = Boolean(locate?.has(name));
+    const show = () => locate.show(name);
+    return (
+        <div
+            className={`-mx-2 flex items-baseline justify-between gap-4 rounded-lg px-2 py-3 ${found ? "cursor-pointer hover:bg-surface-2" : ""} ${locate?.active === name ? "bg-brand-soft" : ""}`}
+            {...(found ? { role: "button", tabIndex: 0, title: "Show on the invoice", onClick: show, onKeyDown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), show()) } : {})}
+        >
+            {children}
+        </div>
+    );
+}
+
+function ReadOnly({ result, locate }) {
     const core = {
         invoiceNumber: showValue(result.invoiceNumber),
         invoiceDate: formatDate(result.invoiceDate),
@@ -41,16 +55,16 @@ function ReadOnly({ result }) {
     return (
         <dl className="divide-y divide-line">
             {CORE_FIELDS.map((f) => (
-                <div key={f.key} className="flex items-baseline justify-between gap-4 py-3 first:pt-0">
+                <Row key={f.key} name={f.key} locate={locate}>
                     <dt className="text-sm text-muted">{f.label}</dt>
                     <dd className="flex items-baseline gap-3 text-right text-sm font-medium text-ink">
                         <span className="break-words">{core[f.key]}</span>
                         <ConfidenceChip value={result.fieldConfidence?.[f.key]} />
                     </dd>
-                </div>
+                </Row>
             ))}
             {extras.map((f) => (
-                <div key={f.key} className="flex items-baseline justify-between gap-4 py-3">
+                <Row key={f.key} name={`extra:${f.key}`} locate={locate}>
                     <dt className="text-sm text-muted">
                         {f.label ?? f.key}
                         {f.edited && <span className="ml-2 rounded-full bg-brand-soft px-1.5 py-0.5 text-[11px] font-medium text-brand-ink">edited</span>}
@@ -59,7 +73,7 @@ function ReadOnly({ result }) {
                         <span className="break-words">{formatExtra(f)}</span>
                         <ConfidenceChip value={f.confidence} />
                     </dd>
-                </div>
+                </Row>
             ))}
         </dl>
     );
@@ -103,7 +117,7 @@ function LineItems({ items }) {
  * Shows the extraction result. `editable` turns it into a review form.
  * onSave(body) receives exactly what PUT /jobs/:id/review expects. `serverErrors` is { fieldName: message }.
  */
-export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null }) {
+export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null }) {
     const [form, setForm] = useState(() => initialForm(result));
     const [errors, setErrors] = useState({});
     const [picker, setPicker] = useState("");
@@ -187,7 +201,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                 <Card>
                     {header}
                     {warningBox}
-                    <ReadOnly result={result} />
+                    <ReadOnly result={result} locate={locate} />
                 </Card>
                 <LineItems items={result.lineItems} />
             </div>
@@ -210,6 +224,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                     {CORE_FIELDS.map((f) => (
                         <TextField
                             key={f.key}
+                            onFocus={() => locate?.show(f.key)}
                             data-field={f.key}
                             className={f.key === "vendorName" ? "sm:col-span-2" : ""}
                             label={f.label}
@@ -245,6 +260,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                             ) : (
                                 <li key={row.rowId} className="flex items-start gap-2">
                                     <TextField
+                                        onFocus={() => locate?.show(`extra:${row.key}`)}
                                         data-field={`extra:${row.rowId}`}
                                         className="min-w-0 flex-1"
                                         label={row.label}

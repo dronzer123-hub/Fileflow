@@ -1,6 +1,7 @@
 import "dotenv/config";
 import mongoose from "mongoose";
 import { FieldDefinition } from "../models/FieldDefinition.js";
+import { DB_NAME } from "../constants.js";
 
 // Keep synonyms specific. A very generic label like "bank" or "terms"
 // would match the wrong lines on real invoices.
@@ -143,7 +144,8 @@ const run = async () => {
     if (!process.env.MONGODB_URI) {
         throw new Error("MONGODB_URI is not set. Run this from the server folder with a .env file.");
     }
-    await mongoose.connect(process.env.MONGODB_URI);
+    // the same database the API and the worker use: without dbName the fields land somewhere they are never read
+    await mongoose.connect(process.env.MONGODB_URI, { dbName: DB_NAME });
 
     const operations = STARTER_FIELDS.map((field) => ({
         updateOne: {

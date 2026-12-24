@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import ExportButtons from "../components/ExportButtons.jsx";
 import ErrorBanner from "../components/ErrorBanner.jsx";
+import StartReviewButton from "../components/StartReviewButton.jsx";
 import FiltersBar from "../components/FiltersBar.jsx";
 import JobTable from "../components/JobTable.jsx";
 import Pagination from "../components/Pagination.jsx";
@@ -103,6 +104,7 @@ export default function DashboardPage() {
                     <p className="mt-1 text-muted">Welcome back{firstName ? `, ${user.name}` : ""}. Here is what is happening with your invoices.</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
+                    <StartReviewButton count={stats?.byStatus?.needs_review ?? 0} />
                     <ExportButtons filters={{ search: filters.search.trim(), searchField: filters.searchField, status: filters.status, jobType: filters.jobType, sort: filters.sort }} />
                     <Link to="/upload" className={buttonClass({ size: "md" })}>
                         <UploadIcon className="h-4 w-4" />

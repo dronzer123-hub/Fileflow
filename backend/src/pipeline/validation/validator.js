@@ -1,3 +1,5 @@
+import { itemsCheck, mathCheck } from "./mathCheck.js";
+
 // Decides whether an extraction result can be trusted.
 // Returns an array of readable messages. An empty array means "no problems found".
 // The caller (processor) turns a non-empty list into the needs_review status.
@@ -158,6 +160,7 @@ export const validateInvoice = ({ fields = {}, lineItems = [], extraFields = [],
     checkRequired(fields, errors);
     checkSanity(fields, errors, now);
     checkLineItemSum(fields, lineItems, extraFields, registry, errors, text);
+    for (const check of [itemsCheck({ text, lineItems }), ...mathCheck({ text, totalAmount: fields.totalAmount })]) if (check && !check.ok) errors.push(check.message);
     checkExtras(extraFields, registry, errors);
     return errors;
 };

@@ -60,6 +60,17 @@ export const getStats = async ({ signal } = {}) => unwrap(await api.get("/jobs/s
  */
 export const retryJob = async (id) => unwrap(await api.post(`${jobUrl(id)}/retry`)).job;
 
+/** Reads a finished job's file again. Returns the job (status "queued"). */
+export const reprocessJob = async (id) => unwrap(await api.post(`${jobUrl(id)}/reprocess`)).job;
+
+export const setPaid = async (id, paid) => unwrap(await api.put(`${jobUrl(id)}/paid`, { paid }));
+
+/** { id (the next job that needs review, or null), waiting } */
+export const nextForReview = async (after) => unwrap(await api.get("/jobs/next-review", { params: cleanParams({ after }) }));
+
+/** Payments due and spending totals. `today` is the user's calendar day, YYYY-MM-DD. */
+export const getInsights = async (today) => unwrap(await api.get("/jobs/insights", { params: { today } }));
+
 /** Deletes a job and its stored file. Returns nothing. */
 export const deleteJob = async (id) => {
     await api.delete(jobUrl(id));

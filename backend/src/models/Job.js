@@ -47,6 +47,12 @@ const jobSchema = new Schema(
             default: null,
         },
 
+        // Set by the user when the invoice has been paid
+        paidAt: {
+            type: Date,
+            default: null,
+        },
+
         // Processing
         jobType: {
             type: String,

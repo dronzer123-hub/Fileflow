@@ -6,6 +6,7 @@ import RegisterPage from "../pages/RegisterPage.jsx";
 import DashboardPage from "../pages/DashboardPage.jsx";
 import UploadPage from "../pages/UploadPage.jsx";
 import JobDetailPage from "../pages/JobDetailPage.jsx";
+import InsightsPage from "../pages/InsightsPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
 
 /*
@@ -24,6 +25,7 @@ export default function AppRoutes() {
             <Route element={<ProtectedRoute />}>
                 <Route path="/dashboard" element={<DashboardPage />} />
                 <Route path="/upload" element={<UploadPage />} />
+                <Route path="/insights" element={<InsightsPage />} />
                 <Route path="/jobs/:id" element={<JobDetailPage />} />
             </Route>
 

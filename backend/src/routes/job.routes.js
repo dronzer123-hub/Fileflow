@@ -6,7 +6,7 @@ import { LIMITS } from "../config/limits.js";
 import { ApiError } from "../utils/ApiError.js";
 import { Job } from "../models/Job.js";
 import { validate } from "../middleware/validate.js";
-import { exportQuerySchema, jobIdParamSchema, listJobsQuerySchema } from "../validators/job.schema.js";
+import { exportQuerySchema, insightsQuerySchema, jobIdParamSchema, listJobsQuerySchema, nextReviewQuerySchema, paidBodySchema } from "../validators/job.schema.js";
 import {
     deleteJob,
     downloadFile,
@@ -19,6 +19,10 @@ import {
     uploadZipArchive,
     getBatch,
     exportJobs,
+    reprocessJob,
+    setPaid,
+    nextForReview,
+    insights,
 } from "../controllers/job.controller.js";
 
 const router = Router();
@@ -70,12 +74,16 @@ router.get("/", validate(listJobsQuerySchema, "query"), listJobs);
 
 // MUST be before "/:id", or Express reads the word "stats" as a job id
 router.get("/stats", getStats);
+router.get("/next-review", validate(nextReviewQuerySchema, "query"), nextForReview);
+router.get("/insights", validate(insightsQuerySchema, "query"), insights);
 router.get("/export", exportLimiter, validate(exportQuerySchema, "query"), exportJobs);
 
 // ---- one job
 router.get("/:id", validId, getJob);
 router.get("/:id/file", validId, downloadFile);
 router.post("/:id/retry", validId, retryLimiter, retryJob);
+router.post("/:id/reprocess", validId, retryLimiter, reprocessJob);
+router.put("/:id/paid", validId, validate(paidBodySchema, "body"), setPaid);
 router.delete("/:id", validId, deleteJob);
 
 export default router;

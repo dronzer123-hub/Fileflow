@@ -82,7 +82,7 @@ export const collectExport = async ({ ownerId, status, jobType, search, searchFi
 };
 
 /** Keeps the first upload of each invoice among the jobs being exported. */
-const withoutCopies = (jobs, duplicates) => {
+export const withoutCopies = (jobs, duplicates) => {
     const kept = new Set();
     for (const id of jobs.map((job) => String(job._id)).sort()) {
         if (!(duplicates.get(id) ?? []).some((match) => kept.has(match.jobId))) kept.add(id);
@@ -109,7 +109,7 @@ const orderJobs = (jobs, results, orderBy) => {
 };
 
 /** Totals per vendor and currency (currencies are never added together). */
-const vendorSummary = (jobs, results) => {
+export const vendorSummary = (jobs, results) => {
     const groups = new Map();
     for (const job of jobs) {
         const { vendorName, currency, totalAmount } = results.get(String(job._id)) ?? {};

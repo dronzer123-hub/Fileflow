@@ -7,6 +7,7 @@ import { recordEvent } from "../services/event.service.js";
 import { getFieldRegistry } from "../pipeline/fieldRegistry.js";
 import { convertByType } from "../pipeline/normalizer/index.js";
 import { validateInvoice } from "../pipeline/validation/validator.js";
+import { rememberVendor } from "../services/vendorMemory.service.js";
 
 const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
 const REQUIRED_FIELDS = ["invoiceNumber", "invoiceDate", "totalAmount"]; // a completed invoice must have these
@@ -144,7 +145,7 @@ export const submitReview = asyncHandler(async (req, res) => {
     }
 
     const [result, registry] = await Promise.all([
-        ExtractionResult.findOne({ job: job._id }).lean(),
+        ExtractionResult.findOne({ job: job._id }).select("+rawText").lean(),
         getFieldRegistry(),
     ]);
     if (!result) throw ApiError.conflict("This job has no extraction result to review.");
@@ -177,6 +178,10 @@ export const submitReview = asyncHandler(async (req, res) => {
     if (!updatedJob) {
         logger.warn({ jobId: job._id }, "Job changed while its review was being saved");
         throw ApiError.conflict("The job changed while you were saving. Reload it and check the result.");
+    }
+
+    if (summary.fields.includes("vendorName")) {
+        await rememberVendor({ ownerId, result, vendorName: saved.vendorName, log: logger });
     }
 
     await recordEvent(job._id, "reviewed", corrections.length ? "Reviewed and corrected." : "Reviewed and confirmed without changes.", {

@@ -9,7 +9,7 @@ import { usePolling } from "./usePolling.js";
  * Returns { job, result, events, loading, error, notFound, reload }. `reload()` refetches quietly (no spinner).
  */
 export function useJob(id) {
-    const [state, setState] = useState({ job: null, result: null, events: [], duplicates: [], loading: true, error: null, notFound: false });
+    const [state, setState] = useState({ job: null, result: null, events: [], duplicates: [], math: [], loading: true, error: null, notFound: false });
     const requestRef = useRef(0);
     const controllerRef = useRef(null);
 
@@ -23,7 +23,7 @@ export function useJob(id) {
             return getJob(id, { signal: controller.signal })
                 .then((data) => {
                     if (request !== requestRef.current) return;
-                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], loading: false, error: null, notFound: false });
+                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
                 })
                 .catch((err) => {
                     if (controller.signal.aborted || err?.code === "ERR_CANCELED" || quiet) return;
@@ -41,7 +41,7 @@ export function useJob(id) {
         getJob(id, { signal: controller.signal })
             .then((data) => {
                 if (request !== requestRef.current) return;
-                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], loading: false, error: null, notFound: false });
+                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
             })
             .catch((err) => {
                 if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;

@@ -129,6 +129,10 @@ const extractionResultSchema = new Schema(
 
     validationErrors: { type: [String], default: [] },
 
+    vendorAsRead: { type: String, maxlength: 200 }, // what the parser read, before any learned correction
+    // where values were read on an image: { "vendorName": { x, y, w, h } } as fractions of the page
+    locations: { type: Schema.Types.Mixed, default: undefined },
+
     // Human review
     reviewedBy: { type: Schema.Types.ObjectId, ref: "User" },
     reviewedAt: { type: Date },

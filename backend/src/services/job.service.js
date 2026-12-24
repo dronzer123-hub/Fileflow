@@ -5,6 +5,7 @@ import { JobEvent } from "../models/JobEvent.js";
 import { ExtractionResult } from "../models/ExtractionResult.js";
 import { User } from "../models/User.js";
 import { recordEvent } from "./event.service.js";
+import { itemsCheck, mathCheck } from "../pipeline/validation/mathCheck.js";
 import { findDuplicates } from "./duplicate.service.js";
 import { matchingJobIds } from "./search.service.js";
 import { deleteFile } from "./storage.service.js";
@@ -99,6 +100,47 @@ export const createJobFromUpload = async ({ ownerId, file, stored, verified, fil
     });
 
     return enqueue(job);
+};
+
+const REPROCESSABLE = ["completed", "needs_review", "failed"];
+
+/**
+ * Reads a finished job's file again, for example after the reader has been improved.
+ * The new reading replaces the old one, including corrections made by hand.
+ */
+export const reprocessJob = async ({ jobId, ownerId }) => {
+    const job = await Job.findOneAndUpdate(
+        { _id: jobId, owner: ownerId, status: { $in: REPROCESSABLE } },
+        { $set: { status: "queued", attempts: 0, lastError: null, startedAt: null, finishedAt: null, queueJobId: null } },
+        { new: true }
+    );
+    if (!job) {
+        const exists = await Job.exists({ _id: jobId, owner: ownerId });
+        throw exists ? ApiError.conflict("This job is already being processed.") : ApiError.notFound("Job not found.");
+    }
+    await ExtractionResult.updateOne({ job: job._id }, { $set: { corrections: [] }, $unset: { reviewedAt: "", reviewedBy: "" } });
+    await recordEvent(job._id, "retried", "Reprocessing requested.", {});
+    return enqueue(job);
+};
+
+export const setPaid = async ({ jobId, ownerId, paid }) => {
+    const job = await Job.findOneAndUpdate(
+        { _id: jobId, owner: ownerId, status: { $in: ["completed", "needs_review"] } },
+        { $set: { paidAt: paid ? new Date() : null } },
+        { new: true }
+    ).lean();
+    if (!job) throw ApiError.notFound("No finished invoice with that id.");
+    return { id: String(job._id), paidAt: job.paidAt };
+};
+
+/** The review queue, oldest upload first: the job after `after` (wrapping round) and how many are waiting. */
+export const nextForReview = async ({ ownerId, after }) => {
+    const waiting = { owner: ownerId, status: "needs_review" };
+    const others = after ? { ...waiting, _id: { $ne: after } } : waiting;
+    const next =
+        (after && (await Job.findOne({ ...waiting, _id: { $gt: after } }).sort({ _id: 1 }).select("_id").lean())) ||
+        (await Job.findOne(others).sort({ _id: 1 }).select("_id").lean());
+    return { id: next ? String(next._id) : null, waiting: await Job.countDocuments(waiting) };
 };
 
 /**
@@ -198,14 +240,17 @@ export const getJobDetail = async ({ jobId, ownerId }) => {
     if (!job) throw ApiError.notFound("Job not found.");
 
     const [result, events] = await Promise.all([
-        ExtractionResult.findOne({ job: job._id }).lean(), // rawText is select:false, so it is not included
+        ExtractionResult.findOne({ job: job._id }).select("+rawText").lean(),
         JobEvent.find({ job: job._id }).sort({ createdAt: 1, _id: 1 }).lean(),
     ]);
 
     const duplicates = await findDuplicates({ ownerId, job, result });
+    // worked out from the stored text each time, so it follows corrections; the text itself is not sent
+    const math = result ? [itemsCheck({ text: result.rawText, lineItems: result.lineItems }), ...mathCheck({ text: result.rawText, totalAmount: result.totalAmount })].filter(Boolean) : [];
+    if (result) delete result.rawText;
     delete job.fileHash; // internal only
 
-    return { job, result, events, duplicates };
+    return { job, result, events, duplicates, math };
 };
 
 /**

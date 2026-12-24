@@ -258,6 +258,7 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
         }
     }
 
+    // A plain first line is only a safe guess above the "Bill To" block: below it come addresses and items
     let seen = 0;
     // A page that opens with "Bill To" has no unlabelled seller name below it: what follows is the item table
     const last = firstSection === -1 ? lines.length : firstSection;

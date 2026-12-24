@@ -8,6 +8,8 @@ import { parseInvoice } from "./parsers/index.js";
 import { normalizeInvoice } from "./normalizer/index.js";
 import { validateInvoice, compareLineItems } from "./validation/validator.js";
 import { computeConfidence, fieldPagesFromLines } from "./validation/confidence.js";
+import { locateFields } from "./locate.js";
+import { learnedVendor } from "../services/vendorMemory.service.js";
 
 const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
 const MIN_TEXT_CHARS = 20; // less than this means nothing readable was found
@@ -73,6 +75,14 @@ export const handleInvoice = async ({ job, log }) => {
     const [parsed, parseMs] = await timed(() => parseInvoice({ text, registry, tableRows: extracted.ocr?.tableRows }));
     const normalized = normalizeInvoice({ parsed, registry });
 
+    // A vendor the user corrected before (same tax ID, or the same wrong reading) is filled in
+    const vendorAsRead = normalized.fields.vendorName ?? null;
+    const learned = await learnedVendor({ ownerId: job.owner, vendorName: vendorAsRead, extraFields: normalized.extraFields, text, log });
+    if (learned && learned !== vendorAsRead) {
+        normalized.fields.vendorName = learned;
+        normalized.fieldConfidence.vendorName = 0.85;
+    }
+
     const foundCore = CORE_FIELDS.filter((key) => normalized.fields[key] != null);
     const unknownLabels = normalized.extraFields
         .filter((extra) => !extra.isKnown)
@@ -84,6 +94,7 @@ export const handleInvoice = async ({ job, log }) => {
         coreFieldsFound: foundCore,
         coreFieldsMissing: CORE_FIELDS.filter((key) => !foundCore.includes(key)),
         extraFields: normalized.extraFields.length,
+        learnedVendor: learned && learned !== vendorAsRead ? learned : undefined,
         unknownLabels, // the labels that keep appearing are the ones to add to the registry
         lineItems: normalized.lineItems.length,
         durationMs: parseMs,
@@ -129,6 +140,8 @@ export const handleInvoice = async ({ job, log }) => {
         confidence,
         fieldConfidence, // already scaled by OCR quality
         rawText: text,
+        vendorAsRead,
+        locations: locateFields({ words: extracted.ocr?.boxes, core: parsed.core, extras: normalized.extraFields }),
         ocrInfo: extracted.ocr
             ? {
                   pagesProcessed: extracted.ocr.pagesProcessed,

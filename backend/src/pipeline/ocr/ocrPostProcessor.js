@@ -107,6 +107,12 @@ export const postProcessOcrText = (rawText, { questionMarkIsRupee = false } = {}
             });
         }
 
+        // "Invoice#:" is often read as "invoiced:"
+        line = line.replace(/\binvoiced(?=\s*:\s*#?\d)/gi, (match) => {
+            record({ type: "label", from: match, to: "Invoice no", line: lineNumber });
+            return "Invoice no";
+        });
+
         // The two characters after an IBAN's country code are always digits, so a letter O there is a zero
         line = line.replace(/(\bIBAN\s*:?\s*[A-Z]{2})([O0-9]{2})(?=[A-Z0-9]{10,})/g, (match, start, check) => {
             if (!check.includes("O")) return match;

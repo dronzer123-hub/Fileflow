@@ -1,0 +1,59 @@
+diff --git a/backend/src/services/insights.service.js b/backend/src/services/insights.service.js
+index 4d44d44..dc0f211 100644
+--- a/backend/src/services/insights.service.js
++++ b/backend/src/services/insights.service.js
+@@ -3,7 +3,7 @@ import { Job } from "../models/Job.js";
+ import { groupDuplicates } from "./duplicate.service.js";
+ import { vendorSummary, withoutCopies } from "./export.service.js";
+ 
+-// Payments due and spending totals. Duplicate copies are counted once; currencies are never added together.
++// Payments due and spending totals, from completed invoices only. Duplicate copies are counted once; currencies are never added together.
+ 
+ const DAY_MS = 24 * 60 * 60 * 1000;
+ const MAX_LISTED = 200;
+@@ -34,7 +34,7 @@ export const buildInsights = ({ jobs, results, today }) => {
+             noDueDate++;
+             continue;
+         }
+-        const item = { id: String(job._id), originalName: job.originalName, vendorName: vendorName ?? null, invoiceNumber: invoiceNumber ?? null, totalAmount: totalAmount ?? null, currency: currency ?? null, dueDate: due, needsReview: job.status === "needs_review" };
++        const item = { id: String(job._id), originalName: job.originalName, vendorName: vendorName ?? null, invoiceNumber: invoiceNumber ?? null, totalAmount: totalAmount ?? null, currency: currency ?? null, dueDate: due };
+         payments[due < today ? "overdue" : due <= soon ? "dueSoon" : "later"].push(item);
+     }
+ 
+@@ -59,7 +59,9 @@ export const getInsights = async ({ ownerId, today }) => {
+         .select("job invoiceNumber invoiceDate vendorName totalAmount currency extraFields")
+         .lean();
+     const byJob = new Map(results.map((r) => [String(r.job), r]));
+-    const finished = all.filter((j) => j.status === "completed" || j.status === "needs_review");
+-    const jobs = withoutCopies(finished, groupDuplicates(all, byJob));
+-    return buildInsights({ jobs, results: byJob, today });
++    // figures nobody has checked stay out; the page says how many are waiting
++    const completed = all.filter((j) => j.status === "completed");
++    const jobs = withoutCopies(completed, groupDuplicates(all, byJob));
++    const awaitingReview = all.filter((j) => j.status === "needs_review").length;
++    return { ...buildInsights({ jobs, results: byJob, today }), awaitingReview };
+ };
+diff --git a/client/src/pages/InsightsPage.jsx b/client/src/pages/InsightsPage.jsx
+index 555cccc..5ce47dd 100644
+--- a/client/src/pages/InsightsPage.jsx
++++ b/client/src/pages/InsightsPage.jsx
+@@ -74,7 +74,10 @@ export default function InsightsPage() {
+         <section className="space-y-8">
+             <header>
+                 <h1 className="text-2xl font-semibold tracking-tight text-ink">Insights</h1>
+-                <p className="mt-1 text-muted">Duplicate copies are counted once. Invoices still waiting for review are included, so their figures may change.</p>
++                <p className="mt-1 text-muted">
++                    Completed invoices only, with duplicate copies counted once.
++                    {data.awaitingReview > 0 && ` Not included: ${data.awaitingReview} waiting for review.`}
++                </p>
+             </header>
+ 
+             <div className="space-y-3">
+@@ -93,7 +96,6 @@ export default function InsightsPage() {
+                                                 <span className="block truncate font-medium text-ink">{item.vendorName ?? item.originalName}</span>
+                                                 <span className="block text-xs text-muted">
+                                                     Due {formatDate(item.dueDate)}
+-                                                    {item.needsReview ? " · needs review" : ""}
+                                                 </span>
+                                             </span>
+                                             <span className="shrink-0 tabular-nums text-ink">{formatCurrency(item.totalAmount, item.currency)}</span>

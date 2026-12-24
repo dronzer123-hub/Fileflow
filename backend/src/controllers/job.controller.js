@@ -11,6 +11,7 @@ import fsp from "node:fs/promises";
 import { ingestFiles } from "../services/ingest.service.js";
 import { ingestZip } from "../services/zip.service.js";
 import { Job } from "../models/Job.js";
+import { getInsights } from "../services/insights.service.js";
 
 // The fields the client needs for a job in a list, after an upload, or after a retry.
 // Never storagePath, storedName or queueJobId: where files live on the server is private.
@@ -25,6 +26,7 @@ const toJobSummary = (job) => ({
     lastError: job.lastError ?? null,
     createdAt: job.createdAt,
     finishedAt: job.finishedAt ?? null,
+    paidAt: job.paidAt ?? null,
 });
 
 const toJobDetail = (job) => ({
@@ -166,11 +168,11 @@ export const listJobs = asyncHandler(async (req, res) => {
 });
 
 export const getJob = asyncHandler(async (req, res) => {
-    const { job, result, events, duplicates } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
+    const { job, result, events, duplicates, math } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
 
     res.json({
         success: true,
-        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates },
+        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates, math },
     });
 });
 
@@ -190,6 +192,31 @@ export const retryJob = asyncHandler(async (req, res) => {
         message: queued ? "Job queued again." : "The job could not be queued. Please try again later.",
         data: { job: toJobSummary(job) },
     });
+});
+
+export const reprocessJob = asyncHandler(async (req, res) => {
+    const job = await jobService.reprocessJob({ jobId: idFrom(req), ownerId: req.user._id });
+    const queued = job.status === "queued";
+    res.status(queued ? 202 : 503).json({
+        success: queued,
+        message: queued ? "Reading the invoice again." : "The job could not be queued. Please try again later.",
+        data: { job: toJobSummary(job) },
+    });
+});
+
+export const setPaid = asyncHandler(async (req, res) => {
+    const data = await jobService.setPaid({ jobId: idFrom(req), ownerId: req.user._id, paid: req.validated.body.paid });
+    res.json({ success: true, data });
+});
+
+export const nextForReview = asyncHandler(async (req, res) => {
+    const data = await jobService.nextForReview({ ownerId: req.user._id, after: req.validated.query.after });
+    res.json({ success: true, data });
+});
+
+export const insights = asyncHandler(async (req, res) => {
+    const data = await getInsights({ ownerId: req.user._id, today: req.validated.query.today });
+    res.json({ success: true, data });
 });
 
 export const deleteJob = asyncHandler(async (req, res) => {

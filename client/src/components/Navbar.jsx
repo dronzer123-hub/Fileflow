@@ -4,7 +4,7 @@ import toast from "react-hot-toast";
 import { useAuth } from "../context/AuthContext.jsx";
 import Logo from "./Logo.jsx";
 import ThemeToggle from "./ThemeToggle.jsx";
-import { GridIcon, LogoutIcon, UploadIcon } from "./icons.jsx";
+import { GridIcon, LayersIcon, LogoutIcon, UploadIcon } from "./icons.jsx";
 
 const linkClass = ({ isActive }) =>
     `inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
@@ -46,6 +46,10 @@ export default function Navbar() {
                     <NavLink to="/upload" className={linkClass}>
                         <UploadIcon className="h-4 w-4" />
                         Upload
+                    </NavLink>
+                    <NavLink to="/insights" className={linkClass}>
+                        <LayersIcon className="h-4 w-4" />
+                        Insights
                     </NavLink>
                 </div>
 

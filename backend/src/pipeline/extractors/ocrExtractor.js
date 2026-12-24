@@ -62,6 +62,13 @@ const rereadDates = async ({ preparedPath, dir, pageNumber, attempt, text }) => 
     }
 };
 
+// Word positions as fractions of the page, to point at a value on the preview
+const relativeWords = async (preparedPath, words) => {
+    const { width, height } = await sharp(preparedPath).metadata();
+    const r = (n) => Math.round(n * 10000) / 10000;
+    return words.map((w) => ({ text: w.text, x: r(w.bbox.x0 / width), y: r(w.bbox.y0 / height), w: r((w.bbox.x1 - w.bbox.x0) / width), h: r((w.bbox.y1 - w.bbox.y0) / height) }));
+};
+
 // OCR one page image: preprocess -> recognize -> clean up the text
 const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
     const prepared = await preprocessImage({ inputPath: imagePath, outputDir: dir, name: `page-${String(pageNumber).padStart(3, "0")}` });
@@ -75,10 +82,12 @@ const readPage = async ({ imagePath, pageNumber, dir, attempt }) => {
         pageText = await rereadDates({ preparedPath: prepared.path, dir, pageNumber, attempt, text: pageText });
     }
     const cleaned = postProcessOcrText(pageText);
+    const boxes = await relativeWords(prepared.path, recognized.words);
 
     return {
         pageNumber,
         tableRows,
+        boxes,
         text: cleaned.text,
         rawText: cleaned.rawText,
         confidence: recognized.confidence, // 0..1
@@ -157,6 +166,7 @@ export const extractWithOcr = async ({ filePath, kind, pageNumbers, jobId, attem
         text,
         pages,
         tableRows: pages.flatMap((page) => page.tableRows),
+        boxes: kind === "image" ? pages[0].boxes : undefined, // the preview can only draw on images
         pagesProcessed: pages.length,
         averageConfidence,
         confidencePerPage: pages.map((page) => ({ pageNumber: page.pageNumber, confidence: page.confidence, words: page.wordCount })),

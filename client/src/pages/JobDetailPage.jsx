@@ -8,11 +8,14 @@ import ErrorBanner from "../components/ErrorBanner.jsx";
 import EventTimeline from "../components/EventTimeline.jsx";
 import ExtractedFieldsForm from "../components/ExtractedFieldsForm.jsx";
 import FilePreview from "../components/FilePreview.jsx";
+import MathCheck from "../components/MathCheck.jsx";
+import PaymentCard from "../components/PaymentCard.jsx";
+import ReviewQueueBar from "../components/ReviewQueueBar.jsx";
 import Spinner from "../components/Spinner.jsx";
 import StatusBadge from "../components/StatusBadge.jsx";
 import { ArrowLeftIcon, DownloadIcon, RefreshIcon, TrashIcon, XCircleIcon } from "../components/icons.jsx";
 import { getApiError } from "../api/axiosClient.js";
-import { deleteJob, downloadFile, getFields, retryJob, saveBlob, submitReview } from "../api/jobsApi.js";
+import { deleteJob, downloadFile, getFields, nextForReview, reprocessJob, retryJob, saveBlob, submitReview } from "../api/jobsApi.js";
 import { useJob } from "../hooks/useJob.js";
 import { JOB_TYPE_LABELS } from "../utils/constants.js";
 import { formatDateTime, formatFileSize } from "../utils/formatters.js";
@@ -60,8 +63,9 @@ function ConfirmDelete({ name, busy, onCancel, onConfirm }) {
 
 function JobDetail({ id }) {
     const navigate = useNavigate();
-    const { job, result, events, duplicates, loading, error, notFound, reload, retryLoad } = useJob(id);
-    const [busy, setBusy] = useState(null); // "retry" | "delete" | "download" | "save"
+    const { job, result, events, duplicates, math, loading, error, notFound, reload, retryLoad } = useJob(id);
+    const [busy, setBusy] = useState(null); // "retry" | "reprocess" | "delete" | "download" | "save"
+    const [shown, setShown] = useState(null); // the field highlighted on the preview
     const [confirming, setConfirming] = useState(false);
     const [saveError, setSaveError] = useState({ message: null, fields: {} });
     const registry = useFieldRegistry(job?.status === "needs_review");
@@ -79,6 +83,21 @@ function JobDetail({ id }) {
         try {
             await retryJob(id);
             toast.success("Job queued again.");
+            await reload();
+        } catch (err) {
+            toast.error(getApiError(err).message);
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const handleReprocess = async () => {
+        if (result?.reviewedAt && !window.confirm("Reading the file again replaces the corrections you made. Continue?")) return;
+        setBusy("reprocess");
+        try {
+            await reprocessJob(id);
+            toast.success("Reading the invoice again.");
+            setShown(null);
             await reload();
         } catch (err) {
             toast.error(getApiError(err).message);
@@ -118,7 +137,10 @@ function JobDetail({ id }) {
         try {
             await submitReview(id, body);
             toast.success("Review saved.");
-            await reload();
+            // straight on to the next one that needs a look
+            const next = status === "needs_review" ? await nextForReview(id).catch(() => null) : null;
+            if (next?.id) navigate(`/jobs/${next.id}`);
+            else await reload();
         } catch (err) {
             const apiError = getApiError(err);
             const hasFields = Object.keys(apiError.fieldErrors ?? {}).length > 0;
@@ -129,6 +151,9 @@ function JobDetail({ id }) {
     };
 
     const failure = jobError(job);
+    const finished = status === "needs_review" || status === "completed";
+    const locations = finished ? (result?.locations ?? {}) : {};
+    const locate = { has: (field) => Boolean(locations[field]), show: (field) => setShown(field), active: shown };
     // Remount the form when the saved result changes, so it starts from the fresh values
     const formKey = `${status}-${result?.reviewedAt ?? "none"}`;
 
@@ -156,6 +181,12 @@ function JobDetail({ id }) {
                             Retry
                         </Button>
                     )}
+                    {finished && (
+                        <Button variant="secondary" onClick={handleReprocess} loading={busy === "reprocess"} loadingText="Starting" title="Read the file again">
+                            <RefreshIcon className="h-4 w-4" />
+                            Reprocess
+                        </Button>
+                    )}
                     <Button variant="secondary" onClick={handleDownload} loading={busy === "download"} loadingText="Downloading">
                         <DownloadIcon className="h-4 w-4" />
                         Download
@@ -167,6 +198,8 @@ function JobDetail({ id }) {
                 </div>
             </header>
 
+            {status === "needs_review" && <ReviewQueueBar jobId={id} />}
+
             {confirming && (
                 <div className="mt-4">
                     <ConfirmDelete name={name} busy={busy === "delete"} onCancel={() => setConfirming(false)} onConfirm={handleDelete} />
@@ -175,7 +208,8 @@ function JobDetail({ id }) {
 
             <div className="mt-6 grid gap-6 lg:grid-cols-2">
                 <div className="min-w-0 lg:sticky lg:top-20 lg:self-start">
-                    <FilePreview jobId={id} fileName={name} />
+                    <FilePreview jobId={id} fileName={name} box={locations[shown] ?? null} />
+                    {Object.keys(locations).length > 0 && <p className="mt-2 text-xs text-muted">Click or edit a value to see where it was read from.</p>}
                 </div>
 
                 <div className="min-w-0 space-y-6">
@@ -204,6 +238,9 @@ function JobDetail({ id }) {
 
                     <DuplicateNotice duplicates={duplicates} />
 
+                    {finished && <MathCheck checks={math} />}
+                    {finished && result && <PaymentCard job={job} result={result} onChange={reload} />}
+
                     {result && (status === "needs_review" || status === "completed") && (
                         <div>
                             <div className="mb-3 flex items-baseline justify-between gap-3">
@@ -218,6 +255,7 @@ function JobDetail({ id }) {
                                 onSave={handleSave}
                                 serverErrors={saveError.fields}
                                 formError={saveError.message}
+                                locate={locate}
                             />
                         </div>
                     )}
