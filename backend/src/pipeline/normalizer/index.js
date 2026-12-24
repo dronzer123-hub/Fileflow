@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { CURRENCY_CODES, CURRENCY_SYMBOLS } from "../parsers/labelDictionary.js";
 import { normalizeLabel } from "../parsers/ruleBasedParser.js";
+import { repairAmounts } from "./repairAmounts.js";
 
 
 const DATE_ORDER = process.env.DATE_ORDER === "MDY" ? "MDY" : "DMY";
@@ -359,10 +360,8 @@ const normalizeLineItems = (rows = []) => {
 
 export const normalizeInvoice = ({ parsed, registry = [] }) => {
     const { fields, fieldConfidence } = normalizeCore(parsed?.core, parsed?.hints);
-    return {
-        fields,
-        fieldConfidence,
-        extraFields: normalizeExtras(parsed?.extras, registry),
-        lineItems: normalizeLineItems(parsed?.lineItems),
-    };
+    const extraFields = normalizeExtras(parsed?.extras, registry);
+    const lineItems = normalizeLineItems(parsed?.lineItems);
+    repairAmounts({ fields, fieldConfidence, extraFields, lineItems });
+    return { fields, fieldConfidence, extraFields, lineItems };
 };

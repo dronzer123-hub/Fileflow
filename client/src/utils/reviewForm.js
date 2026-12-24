@@ -16,6 +16,17 @@ const dateInputValue = (value) => {
     return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
 };
 
+/**
+ * What an extra field's input starts with. `value` is the text as printed ("Aug 02, 2023"), which a
+ * date or number input cannot show (it renders empty), so those types start from the parsed value.
+ */
+const extraInputValue = (f) => {
+    const parsed = f.parsedValue ?? f.value;
+    if (f.valueType === "date") return dateInputValue(parsed);
+    if (f.valueType === "number") return String(parsed ?? "");
+    return f.value ?? "";
+};
+
 /** The form's starting values, taken from the saved ExtractionResult. */
 export function initialForm(result) {
     const r = result ?? {};
@@ -31,8 +42,8 @@ export function initialForm(result) {
             rowId: `e${i}`,
             key: f.key,
             label: f.label ?? f.key,
-            value: f.value ?? "",
-            original: f.value ?? "",
+            value: extraInputValue(f),
+            original: extraInputValue(f),
             valueType: f.valueType ?? "text",
             confidence: f.confidence,
             edited: Boolean(f.edited),

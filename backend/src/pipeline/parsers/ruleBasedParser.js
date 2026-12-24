@@ -219,7 +219,10 @@ const SECTION_HEAD = /^[^\p{L}]{0,4}(?:invoice\s+to|bill(?:ed)?\s*to|ship(?:ped)
 
 const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
-    const lines = allLines.slice(0, tableStart ?? allLines.length);
+    // Also stop at anything that reads like a column header, even if the table parser could not use it
+    const headerAt = allLines.findIndex((l) => /\b(?:description|particulars)\b/i.test(l) && /\b(?:qty|quantity|price|rate|amount)\b/i.test(l));
+    const end = Math.min(tableStart ?? allLines.length, headerAt === -1 ? allLines.length : headerAt);
+    const lines = allLines.slice(0, end);
     const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
     lines.forEach((line, i) => {
         if (!SECTION_HEAD.test(line)) return;

@@ -1,0 +1,131 @@
+diff --git a/backend/src/pipeline/normalizer/index.js b/backend/src/pipeline/normalizer/index.js
+index fe05ece..07c6e82 100644
+--- a/backend/src/pipeline/normalizer/index.js
++++ b/backend/src/pipeline/normalizer/index.js
+@@ -1,6 +1,7 @@
+ import { createHash } from "node:crypto";
+ import { CURRENCY_CODES, CURRENCY_SYMBOLS } from "../parsers/labelDictionary.js";
+ import { normalizeLabel } from "../parsers/ruleBasedParser.js";
++import { repairAmounts } from "./repairAmounts.js";
+ 
+ 
+ const DATE_ORDER = process.env.DATE_ORDER === "MDY" ? "MDY" : "DMY";
+@@ -359,10 +360,8 @@ const normalizeLineItems = (rows = []) => {
+ 
+ export const normalizeInvoice = ({ parsed, registry = [] }) => {
+     const { fields, fieldConfidence } = normalizeCore(parsed?.core, parsed?.hints);
+-    return {
+-        fields,
+-        fieldConfidence,
+-        extraFields: normalizeExtras(parsed?.extras, registry),
+-        lineItems: normalizeLineItems(parsed?.lineItems),
+-    };
++    const extraFields = normalizeExtras(parsed?.extras, registry);
++    const lineItems = normalizeLineItems(parsed?.lineItems);
++    repairAmounts({ fields, fieldConfidence, extraFields, lineItems });
++    return { fields, fieldConfidence, extraFields, lineItems };
+ };
+\ No newline at end of file
+diff --git a/backend/src/pipeline/normalizer/repairAmounts.js b/backend/src/pipeline/normalizer/repairAmounts.js
+new file mode 100644
+index 0000000..96c2ff3
+--- /dev/null
++++ b/backend/src/pipeline/normalizer/repairAmounts.js
+@@ -0,0 +1,48 @@
++/*
++ * OCR sometimes reads a sign as a digit: "$748" -> "9748", ": 1471" -> "21471".
++ * The invoice's own arithmetic shows when that happened. A leading digit is dropped ONLY when
++ * the result then matches the printed figures to the paisa; otherwise nothing changes.
++ */
++const REPAIRED_CONFIDENCE = 0.7; // low enough that a person still looks at it
++
++const cents = (n) => Math.round(n * 100);
++const dropFirstDigit = (n) => {
++    const rest = String(n).slice(1);
++    return /^[1-9]\d*(?:\.\d+)?$/.test(rest) ? Number(rest) : null;
++};
++
++// The printed money on a row: the last number ("9%: 549.00" -> 549)
++const money = (extra) => {
++    const token = String(extra?.value ?? "").match(/\d[\d,]*(?:\.\d+)?/g)?.pop();
++    return token ? Number(token.replace(/,/g, "")) : null;
++};
++
++const CHARGE = /\b(?:shipping|handling|handing|freight|delivery)\b|^(?:sales tax|tax|cgst|sgst|igst|gst|vat)\b(?!.*\b(?:id|no|number|in|reg)\b)/i;
++const DISCOUNT = /\bdiscount\b/i;
++
++export const repairAmounts = ({ fields, fieldConfidence, extraFields, lineItems }) => {
++    const subtotal = money(extraFields.find((e) => e.key === "subtotal" || /^sub\s*-?\s*total/i.test(e.label)));
++    if (subtotal === null) return;
++
++    // 1. Line items must add up to the printed subtotal. Fix only if exactly one row can explain the gap.
++    const sum = lineItems.reduce((total, item) => total + cents(item.amount ?? 0), 0);
++    if (sum !== cents(subtotal)) {
++        const fixes = lineItems.flatMap((item) => {
++            const amount = item.amount == null ? null : dropFirstDigit(item.amount);
++            return amount !== null && sum - cents(item.amount) + cents(amount) === cents(subtotal) ? [{ item, amount }] : [];
++        });
++        if (fixes.length === 1) fixes[0].item.amount = fixes[0].amount;
++    }
++
++    // 2. The total must be subtotal + charges - discounts
++    if (fields.totalAmount == null) return;
++    const expected = extraFields.reduce((total, e) => {
++        if (DISCOUNT.test(e.label)) return total - (money(e) ?? 0);
++        return CHARGE.test(e.label) ? total + (money(e) ?? 0) : total;
++    }, subtotal);
++    const repaired = dropFirstDigit(fields.totalAmount);
++    if (cents(fields.totalAmount) !== cents(expected) && repaired !== null && cents(repaired) === cents(expected)) {
++        fields.totalAmount = repaired;
++        fieldConfidence.totalAmount = Math.min(fieldConfidence.totalAmount ?? REPAIRED_CONFIDENCE, REPAIRED_CONFIDENCE);
++    }
++};
+diff --git a/backend/src/pipeline/parsers/ruleBasedParser.js b/backend/src/pipeline/parsers/ruleBasedParser.js
+index 52bb61c..3271392 100644
+--- a/backend/src/pipeline/parsers/ruleBasedParser.js
++++ b/backend/src/pipeline/parsers/ruleBasedParser.js
+@@ -219,7 +219,10 @@ const SECTION_HEAD = /^[^\p{L}]{0,4}(?:invoice\s+to|bill(?:ed)?\s*to|ship(?:ped)
+ 
+ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
+     // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
+-    const lines = allLines.slice(0, tableStart ?? allLines.length);
++    // Also stop at anything that reads like a column header, even if the table parser could not use it
++    const headerAt = allLines.findIndex((l) => /\b(?:description|particulars)\b/i.test(l) && /\b(?:qty|quantity|price|rate|amount)\b/i.test(l));
++    const end = Math.min(tableStart ?? allLines.length, headerAt === -1 ? allLines.length : headerAt);
++    const lines = allLines.slice(0, end);
+     const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
+     lines.forEach((line, i) => {
+         if (!SECTION_HEAD.test(line)) return;
+diff --git a/client/src/utils/reviewForm.js b/client/src/utils/reviewForm.js
+index 8cbd4b2..1dfe32f 100644
+--- a/client/src/utils/reviewForm.js
++++ b/client/src/utils/reviewForm.js
+@@ -16,6 +16,17 @@ const dateInputValue = (value) => {
+     return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+ };
+ 
++/**
++ * What an extra field's input starts with. `value` is the text as printed ("Aug 02, 2023"), which a
++ * date or number input cannot show (it renders empty), so those types start from the parsed value.
++ */
++const extraInputValue = (f) => {
++    const parsed = f.parsedValue ?? f.value;
++    if (f.valueType === "date") return dateInputValue(parsed);
++    if (f.valueType === "number") return String(parsed ?? "");
++    return f.value ?? "";
++};
++
+ /** The form's starting values, taken from the saved ExtractionResult. */
+ export function initialForm(result) {
+     const r = result ?? {};
+@@ -31,8 +42,8 @@ export function initialForm(result) {
+             rowId: `e${i}`,
+             key: f.key,
+             label: f.label ?? f.key,
+-            value: f.value ?? "",
+-            original: f.value ?? "",
++            value: extraInputValue(f),
++            original: extraInputValue(f),
+             valueType: f.valueType ?? "text",
+             confidence: f.confidence,
+             edited: Boolean(f.edited),
