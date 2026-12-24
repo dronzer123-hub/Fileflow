@@ -223,7 +223,10 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
     lines.forEach((line, i) => {
         if (!SECTION_HEAD.test(line)) return;
-        for (let j = i; j <= i + 4 && lines[j]; j++) lines[j] = "";
+        let start = i + 1;
+        while (start <= i + 2 && lines[start] === "") start++; // a gap under the heading does not end the block
+        lines[i] = "";
+        for (let j = start; j < start + 4 && lines[j]; j++) lines[j] = "";
     });
     // The part of a line before its first label: "Rocket Freight Inc      Invoice # 90417" -> "Rocket Freight Inc"
     const headOf = (text, i) => {
@@ -234,7 +237,7 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     // Junk after the company word, from a heading printed beside it ("... LLC ICE") is dropped
     const tidy = (value) => {
         // A document title printed beside the company name ("Acme LLC   TAX INVOICE") is not part of it
-        const text = value.split(COLUMN_GAP)[0].replace(/\s+(?:tax\s+invoice|invoice|receipt)$/i, "");
+        const text = value.split(COLUMN_GAP)[0].replace(/\s+(?:tax\s+invoice|invoice|receipt)$/i, "").replace(/^(?:tax|proforma)$/i, ""); // a bare title is not a name
         const m = [...text.matchAll(new RegExp(COMPANY_WORD.source, "gi"))].pop();
         if (!m) return text;
         const cut = m.index + m[0].length;

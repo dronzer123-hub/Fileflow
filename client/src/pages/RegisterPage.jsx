@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import toast from "react-hot-toast";
+import GoogleButton from "../components/GoogleButton.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
 import PasswordStrength from "../components/PasswordStrength.jsx";
@@ -115,6 +116,7 @@ export default function RegisterPage() {
                     Create account
                 </Button>
             </form>
+            <GoogleButton />
         </AuthLayout>
     );
 }

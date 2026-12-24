@@ -23,7 +23,7 @@ export function useJob(id) {
             return getJob(id, { signal: controller.signal })
                 .then((data) => {
                     if (request !== requestRef.current) return;
-                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
+                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], vendorSuggestion: data.vendorSuggestion ?? null, loading: false, error: null, notFound: false });
                 })
                 .catch((err) => {
                     if (controller.signal.aborted || err?.code === "ERR_CANCELED" || quiet) return;
@@ -41,7 +41,7 @@ export function useJob(id) {
         getJob(id, { signal: controller.signal })
             .then((data) => {
                 if (request !== requestRef.current) return;
-                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
+                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], vendorSuggestion: data.vendorSuggestion ?? null, loading: false, error: null, notFound: false });
             })
             .catch((err) => {
                 if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;

@@ -7,6 +7,8 @@ import DashboardPage from "../pages/DashboardPage.jsx";
 import UploadPage from "../pages/UploadPage.jsx";
 import JobDetailPage from "../pages/JobDetailPage.jsx";
 import InsightsPage from "../pages/InsightsPage.jsx";
+import ForgotPasswordPage from "../pages/ForgotPasswordPage.jsx";
+import ResetPasswordPage from "../pages/ResetPasswordPage.jsx";
 import NotFoundPage from "../pages/NotFoundPage.jsx";
 
 /*
@@ -21,6 +23,10 @@ export default function AppRoutes() {
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
             </Route>
+
+            {/* reachable whether or not someone is logged in */}
+            <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+            <Route path="/reset-password" element={<ResetPasswordPage />} />
 
             <Route element={<ProtectedRoute />}>
                 <Route path="/dashboard" element={<DashboardPage />} />

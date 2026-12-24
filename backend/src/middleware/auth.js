@@ -21,8 +21,13 @@ export const authenticate = asyncHandler(async (req, res, next) => {
     }
 
     // Load the user so deleted accounts and role changes take effect immediately
-    const user = await User.findById(payload._id).select("_id name email role").lean();
+    const user = await User.findById(payload._id).select("_id name email role sessionsValidFrom").lean();
     if (!user) throw ApiError.unauthorized("Account no longer exists.");
+
+    // a password reset signs out every device at once (iat is in whole seconds)
+    if (user.sessionsValidFrom && payload.iat < Math.floor(user.sessionsValidFrom.getTime() / 1000)) {
+        throw ApiError.unauthorized("Your session has ended. Please log in again.");
+    }
 
     req.user = user;
     next();

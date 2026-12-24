@@ -2,8 +2,8 @@ import { Router } from "express";
 import { rateLimit } from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
 import { validate } from "../middleware/validate.js";
-import { registerSchema, loginSchema } from "../validators/auth.schema.js";
-import { register, login, me, refresh, logout } from "../controllers/auth.controller.js";
+import { registerSchema, loginSchema, forgotPasswordSchema, resetPasswordSchema } from "../validators/auth.schema.js";
+import { register, login, me, refresh, logout, forgotPassword, completePasswordReset, providers, googleStart, googleCallback } from "../controllers/auth.controller.js";
 
 const router = Router();
 
@@ -23,6 +23,11 @@ const authLimiter = rateLimit({
 router.post("/register", authLimiter, validate(registerSchema, "body"), register);
 router.post("/login", authLimiter, validate(loginSchema, "body"), login);
 router.post("/refresh", authLimiter, refresh); // no access token needed: it reads the httpOnly cookie
+router.post("/forgot-password", authLimiter, validate(forgotPasswordSchema, "body"), forgotPassword);
+router.post("/reset-password", authLimiter, validate(resetPasswordSchema, "body"), completePasswordReset);
+router.get("/providers", providers);
+router.get("/google", authLimiter, googleStart);
+router.get("/google/callback", authLimiter, googleCallback);
 router.get("/me", authenticate, me);
 router.post("/logout", authenticate, logout);
 

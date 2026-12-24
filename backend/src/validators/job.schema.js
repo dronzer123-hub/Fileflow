@@ -57,6 +57,7 @@ export const exportQuerySchema = listJobsQuerySchema
 export const jobIdParamSchema = z.object({
     id: z.string().regex(/^[a-f\d]{24}$/i, "Invalid job id."),
 });
+export const vendorBodySchema = z.object({ vendorName: z.string().trim().min(2, "Enter the vendor's name.").max(200, "That name is too long.") });
 export const paidBodySchema = z.object({ paid: z.boolean() });
 export const nextReviewQuerySchema = z.object({ after: optional(z.string().regex(/^[a-f\d]{24}$/i, "Invalid job id.")) });
 // "today" comes from the browser, so that "overdue" follows the user's calendar

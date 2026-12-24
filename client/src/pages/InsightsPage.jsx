@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import Card from "../components/Card.jsx";
+import MissingVendors from "../components/MissingVendors.jsx";
 import ErrorBanner from "../components/ErrorBanner.jsx";
 import Spinner from "../components/Spinner.jsx";
 import { getApiError } from "../api/axiosClient.js";
@@ -79,6 +80,8 @@ export default function InsightsPage() {
                     {data.awaitingReview > 0 && ` Not included: ${data.awaitingReview} waiting for review.`}
                 </p>
             </header>
+
+            <MissingVendors items={data.missingVendor} count={data.missingVendorCount} onSaved={load} />
 
             <div className="space-y-3">
                 <h2 className="text-base font-semibold text-ink">Unpaid invoices by due date</h2>

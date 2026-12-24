@@ -25,7 +25,8 @@ const isPresent = (value) => value !== null && value !== undefined && value !== 
 const money = (n) => (Math.round(n * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
 
 // ---------------------------------------------------------------- core fields
-const checkRequired = ({ invoiceNumber, invoiceDate, totalAmount }, errors) => {
+const checkRequired = ({ invoiceNumber, invoiceDate, vendorName, totalAmount }, errors) => {
+    if (!isPresent(vendorName)) errors.push("Vendor is missing.");
     if (!isPresent(invoiceNumber)) errors.push("Invoice number is missing.");
     if (!isPresent(invoiceDate)) errors.push("Invoice date is missing.");
     if (!isPresent(totalAmount)) errors.push("Total amount is missing.");

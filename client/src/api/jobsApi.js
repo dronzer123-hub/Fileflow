@@ -65,6 +65,8 @@ export const reprocessJob = async (id) => unwrap(await api.post(`${jobUrl(id)}/r
 
 export const setPaid = async (id, paid) => unwrap(await api.put(`${jobUrl(id)}/paid`, { paid }));
 
+export const setVendor = async (id, vendorName) => unwrap(await api.put(`${jobUrl(id)}/vendor`, { vendorName }));
+
 /** { id (the next job that needs review, or null), waiting } */
 export const nextForReview = async (after) => unwrap(await api.get("/jobs/next-review", { params: cleanParams({ after }) }));
 

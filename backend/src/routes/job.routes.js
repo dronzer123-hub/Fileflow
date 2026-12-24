@@ -6,7 +6,7 @@ import { LIMITS } from "../config/limits.js";
 import { ApiError } from "../utils/ApiError.js";
 import { Job } from "../models/Job.js";
 import { validate } from "../middleware/validate.js";
-import { exportQuerySchema, insightsQuerySchema, jobIdParamSchema, listJobsQuerySchema, nextReviewQuerySchema, paidBodySchema } from "../validators/job.schema.js";
+import { exportQuerySchema, insightsQuerySchema, jobIdParamSchema, listJobsQuerySchema, nextReviewQuerySchema, paidBodySchema, vendorBodySchema } from "../validators/job.schema.js";
 import {
     deleteJob,
     downloadFile,
@@ -21,6 +21,7 @@ import {
     exportJobs,
     reprocessJob,
     setPaid,
+    setVendor,
     nextForReview,
     insights,
 } from "../controllers/job.controller.js";
@@ -84,6 +85,7 @@ router.get("/:id/file", validId, downloadFile);
 router.post("/:id/retry", validId, retryLimiter, retryJob);
 router.post("/:id/reprocess", validId, retryLimiter, reprocessJob);
 router.put("/:id/paid", validId, validate(paidBodySchema, "body"), setPaid);
+router.put("/:id/vendor", validId, validate(vendorBodySchema, "body"), setVendor);
 router.delete("/:id", validId, deleteJob);
 
 export default router;

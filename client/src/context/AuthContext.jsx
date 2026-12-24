@@ -90,6 +90,13 @@ export function AuthProvider({ children }) {
         return loggedIn;
     }, []);
 
+    // After Google sends the browser back, the refresh cookie is turned into a session
+    const completeOAuth = useCallback(async () => {
+        const { user: signedIn } = await authApi.refresh();
+        setSessionError(null);
+        setUser(signedIn);
+    }, []);
+
     // The API creates the account but does not log you in, so we log in right after
     const register = useCallback(
         async ({ name, email, password }) => {
@@ -118,8 +125,8 @@ export function AuthProvider({ children }) {
     }, []);
 
     const value = useMemo(
-        () => ({ user, loading, isAuthenticated: Boolean(user), sessionError, login, register, logout }),
-        [user, loading, sessionError, login, register, logout]
+        () => ({ user, loading, isAuthenticated: Boolean(user), sessionError, login, register, logout, completeOAuth }),
+        [user, loading, sessionError, login, register, logout, completeOAuth]
     );
 
     return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

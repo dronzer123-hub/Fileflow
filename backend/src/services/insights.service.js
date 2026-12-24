@@ -2,6 +2,7 @@ import { ExtractionResult } from "../models/ExtractionResult.js";
 import { Job } from "../models/Job.js";
 import { groupDuplicates } from "./duplicate.service.js";
 import { vendorSummary, withoutCopies } from "./export.service.js";
+import { suggestVendors } from "./vendor.service.js";
 
 // Payments due and spending totals, from completed invoices only. Duplicate copies are counted once; currencies are never added together.
 
@@ -45,11 +46,21 @@ export const buildInsights = ({ jobs, results, today }) => {
         payments[name] = list.slice(0, MAX_LISTED);
     }
 
+    const named = jobs.filter((job) => results.get(String(job._id))?.vendorName);
+    const missingVendor = jobs
+        .filter((job) => !results.get(String(job._id))?.vendorName)
+        .map((job) => {
+            const r = results.get(String(job._id)) ?? {};
+            return { id: String(job._id), originalName: job.originalName, invoiceNumber: r.invoiceNumber ?? null, totalAmount: r.totalAmount ?? null, currency: r.currency ?? null };
+        });
+
     return {
+        missingVendor: missingVendor.slice(0, MAX_LISTED),
+        missingVendorCount: missingVendor.length,
         payments,
         counts: { ...counts, noDueDate },
         byMonth: [...months.values()].sort((a, b) => b.month.localeCompare(a.month)).map(({ cents, ...m }) => ({ ...m, total: cents / 100 })),
-        byVendor: vendorSummary(jobs, results).rows.map(([vendor, currency, count, total]) => ({ vendor, currency: currency ?? null, count, total })),
+        byVendor: vendorSummary(named, results).rows.map(([vendor, currency, count, total]) => ({ vendor, currency: currency ?? null, count, total })),
     };
 };
 
@@ -63,5 +74,8 @@ export const getInsights = async ({ ownerId, today }) => {
     const completed = all.filter((j) => j.status === "completed");
     const jobs = withoutCopies(completed, groupDuplicates(all, byJob));
     const awaitingReview = all.filter((j) => j.status === "needs_review").length;
-    return { ...buildInsights({ jobs, results: byJob, today }), awaitingReview };
+    const data = buildInsights({ jobs, results: byJob, today });
+    const suggestions = await suggestVendors({ ownerId, jobIds: data.missingVendor.map((item) => item.id) });
+    for (const item of data.missingVendor) item.suggestion = suggestions.get(item.id) ?? null;
+    return { ...data, awaitingReview };
 };

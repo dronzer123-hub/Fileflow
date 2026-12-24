@@ -55,3 +55,9 @@ export const refresh = () => refreshAccessToken();
 export const logout = async () => {
     await api.post("/auth/logout", null, { withCredentials: true });
 };
+
+export const getProviders = async () => (await api.get("/auth/providers")).data?.data ?? {};
+export const forgotPassword = async (email) => (await api.post("/auth/forgot-password", { email: email.trim() }, AUTH_FORM_OPTIONS)).data?.message;
+export const resetPassword = async (token, password) => (await api.post("/auth/reset-password", { token, password }, AUTH_FORM_OPTIONS)).data?.message;
+// A full page visit, not an XHR: Google's screens have to take over the window
+export const googleSignInUrl = `${(import.meta.env?.VITE_API_URL || "/api").replace(/\/+$/, "")}/auth/google`;

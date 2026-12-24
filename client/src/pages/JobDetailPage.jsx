@@ -63,7 +63,7 @@ function ConfirmDelete({ name, busy, onCancel, onConfirm }) {
 
 function JobDetail({ id }) {
     const navigate = useNavigate();
-    const { job, result, events, duplicates, math, loading, error, notFound, reload, retryLoad } = useJob(id);
+    const { job, result, events, duplicates, math, vendorSuggestion, loading, error, notFound, reload, retryLoad } = useJob(id);
     const [busy, setBusy] = useState(null); // "retry" | "reprocess" | "delete" | "download" | "save"
     const [shown, setShown] = useState(null); // the field highlighted on the preview
     const [confirming, setConfirming] = useState(false);
@@ -256,6 +256,7 @@ function JobDetail({ id }) {
                                 serverErrors={saveError.fields}
                                 formError={saveError.message}
                                 locate={locate}
+                                vendorSuggestion={vendorSuggestion}
                             />
                         </div>
                     )}

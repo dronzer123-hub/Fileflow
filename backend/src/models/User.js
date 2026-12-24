@@ -19,9 +19,13 @@ const userSchema = new Schema(
         },
         password: {
             type: String,
-            required: [true, "Password is required."],
+            required: [function () { return !this.googleId; }, "Password is required."],
             select: false,
         },
+        googleId: { type: String, unique: true, sparse: true },
+        passwordResetHash: { type: String, select: false }, // SHA-256 of the emailed token
+        passwordResetExpires: { type: Date, select: false },
+        sessionsValidFrom: { type: Date }, // access tokens issued before this are refused
         role: {
             type: String,
             enum: ["user", "admin"],
@@ -49,6 +53,10 @@ const userSchema = new Schema(
             transform(doc, ret) {
                 delete ret.password;
                 delete ret.refreshToken;
+                delete ret.passwordResetHash;
+                delete ret.passwordResetExpires;
+                delete ret.googleId;
+                delete ret.sessionsValidFrom;
                 delete ret.__v;
                 delete ret.id;
                 return ret;
@@ -67,12 +75,12 @@ userSchema.virtual("jobs", {
 
 
 userSchema.pre("save", async function () {
-    if (!this.isModified("password")) return;
+    if (!this.isModified("password") || !this.password) return;
     this.password = await bcrypt.hash(this.password, 10);
 });
 
 userSchema.methods.isPasswordCorrect = async function (password) {
-    return await bcrypt.compare(password, this.password);
+    return Boolean(this.password) && (await bcrypt.compare(password, this.password));
 };
 
 userSchema.methods.generateAccessToken = function () {

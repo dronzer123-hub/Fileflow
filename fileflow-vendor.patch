@@ -1,0 +1,463 @@
+diff --git a/backend/src/controllers/job.controller.js b/backend/src/controllers/job.controller.js
+index e6118af..844c724 100644
+--- a/backend/src/controllers/job.controller.js
++++ b/backend/src/controllers/job.controller.js
+@@ -11,6 +11,7 @@ import fsp from "node:fs/promises";
+ import { ingestFiles } from "../services/ingest.service.js";
+ import { ingestZip } from "../services/zip.service.js";
+ import { Job } from "../models/Job.js";
++import * as vendorService from "../services/vendor.service.js";
+ import { getInsights } from "../services/insights.service.js";
+ 
+ // The fields the client needs for a job in a list, after an upload, or after a retry.
+@@ -170,9 +171,11 @@ export const listJobs = asyncHandler(async (req, res) => {
+ export const getJob = asyncHandler(async (req, res) => {
+     const { job, result, events, duplicates, math } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
+ 
++    const suggestions = result && !result.vendorName ? await vendorService.suggestVendors({ ownerId: req.user._id, jobIds: [job._id] }) : null;
++
+     res.json({
+         success: true,
+-        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates, math },
++        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates, math, vendorSuggestion: suggestions?.get(String(job._id)) ?? null },
+     });
+ });
+ 
+@@ -209,6 +212,11 @@ export const setPaid = asyncHandler(async (req, res) => {
+     res.json({ success: true, data });
+ });
+ 
++export const setVendor = asyncHandler(async (req, res) => {
++    const data = await vendorService.setVendor({ jobId: idFrom(req), ownerId: req.user._id, vendorName: req.validated.body.vendorName });
++    res.json({ success: true, data });
++});
++
+ export const nextForReview = asyncHandler(async (req, res) => {
+     const data = await jobService.nextForReview({ ownerId: req.user._id, after: req.validated.query.after });
+     res.json({ success: true, data });
+diff --git a/backend/src/controllers/review.controller.js b/backend/src/controllers/review.controller.js
+index 362cc8f..1bf7150 100644
+--- a/backend/src/controllers/review.controller.js
++++ b/backend/src/controllers/review.controller.js
+@@ -10,12 +10,13 @@ import { validateInvoice } from "../pipeline/validation/validator.js";
+ import { rememberVendor } from "../services/vendorMemory.service.js";
+ 
+ const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
+-const REQUIRED_FIELDS = ["invoiceNumber", "invoiceDate", "totalAmount"]; // a completed invoice must have these
++const REQUIRED_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount"]; // a completed invoice must have these
+ const MAX_EXTRA_FIELDS = 50; // same limit as the ExtractionResult model
+ 
+ const FIELD_NAMES = {
+     invoiceNumber: "Invoice number",
+     invoiceDate: "Invoice date",
++    vendorName: "Vendor",
+     totalAmount: "Total amount",
+ };
+ 
+diff --git a/backend/src/pipeline/parsers/ruleBasedParser.js b/backend/src/pipeline/parsers/ruleBasedParser.js
+index 3ad2347..52bb61c 100644
+--- a/backend/src/pipeline/parsers/ruleBasedParser.js
++++ b/backend/src/pipeline/parsers/ruleBasedParser.js
+@@ -223,7 +223,10 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
+     const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
+     lines.forEach((line, i) => {
+         if (!SECTION_HEAD.test(line)) return;
+-        for (let j = i; j <= i + 4 && lines[j]; j++) lines[j] = "";
++        let start = i + 1;
++        while (start <= i + 2 && lines[start] === "") start++; // a gap under the heading does not end the block
++        lines[i] = "";
++        for (let j = start; j < start + 4 && lines[j]; j++) lines[j] = "";
+     });
+     // The part of a line before its first label: "Rocket Freight Inc      Invoice # 90417" -> "Rocket Freight Inc"
+     const headOf = (text, i) => {
+@@ -234,7 +237,7 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
+     // Junk after the company word, from a heading printed beside it ("... LLC ICE") is dropped
+     const tidy = (value) => {
+         // A document title printed beside the company name ("Acme LLC   TAX INVOICE") is not part of it
+-        const text = value.split(COLUMN_GAP)[0].replace(/\s+(?:tax\s+invoice|invoice|receipt)$/i, "");
++        const text = value.split(COLUMN_GAP)[0].replace(/\s+(?:tax\s+invoice|invoice|receipt)$/i, "").replace(/^(?:tax|proforma)$/i, ""); // a bare title is not a name
+         const m = [...text.matchAll(new RegExp(COMPANY_WORD.source, "gi"))].pop();
+         if (!m) return text;
+         const cut = m.index + m[0].length;
+diff --git a/backend/src/pipeline/validation/validator.js b/backend/src/pipeline/validation/validator.js
+index 3b3682f..d75327b 100644
+--- a/backend/src/pipeline/validation/validator.js
++++ b/backend/src/pipeline/validation/validator.js
+@@ -25,7 +25,8 @@ const isPresent = (value) => value !== null && value !== undefined && value !==
+ const money = (n) => (Math.round(n * 100) / 100).toLocaleString("en-US", { minimumFractionDigits: 2 });
+ 
+ // ---------------------------------------------------------------- core fields
+-const checkRequired = ({ invoiceNumber, invoiceDate, totalAmount }, errors) => {
++const checkRequired = ({ invoiceNumber, invoiceDate, vendorName, totalAmount }, errors) => {
++    if (!isPresent(vendorName)) errors.push("Vendor is missing.");
+     if (!isPresent(invoiceNumber)) errors.push("Invoice number is missing.");
+     if (!isPresent(invoiceDate)) errors.push("Invoice date is missing.");
+     if (!isPresent(totalAmount)) errors.push("Total amount is missing.");
+diff --git a/backend/src/pipeline/version.js b/backend/src/pipeline/version.js
+index aad7058..661b380 100644
+--- a/backend/src/pipeline/version.js
++++ b/backend/src/pipeline/version.js
+@@ -1,3 +1,3 @@
+ // Bump when the extraction logic changes. It is logged by the worker and stored in each job's history,
+ // so you can see which code actually processed a job.
+-export const PIPELINE_VERSION = "2026-12-23.4";
++export const PIPELINE_VERSION = "2026-12-24.1";
+diff --git a/backend/src/routes/job.routes.js b/backend/src/routes/job.routes.js
+index 23ad840..b4228d5 100644
+--- a/backend/src/routes/job.routes.js
++++ b/backend/src/routes/job.routes.js
+@@ -6,7 +6,7 @@ import { LIMITS } from "../config/limits.js";
+ import { ApiError } from "../utils/ApiError.js";
+ import { Job } from "../models/Job.js";
+ import { validate } from "../middleware/validate.js";
+-import { exportQuerySchema, insightsQuerySchema, jobIdParamSchema, listJobsQuerySchema, nextReviewQuerySchema, paidBodySchema } from "../validators/job.schema.js";
++import { exportQuerySchema, insightsQuerySchema, jobIdParamSchema, listJobsQuerySchema, nextReviewQuerySchema, paidBodySchema, vendorBodySchema } from "../validators/job.schema.js";
+ import {
+     deleteJob,
+     downloadFile,
+@@ -21,6 +21,7 @@ import {
+     exportJobs,
+     reprocessJob,
+     setPaid,
++    setVendor,
+     nextForReview,
+     insights,
+ } from "../controllers/job.controller.js";
+@@ -84,6 +85,7 @@ router.get("/:id/file", validId, downloadFile);
+ router.post("/:id/retry", validId, retryLimiter, retryJob);
+ router.post("/:id/reprocess", validId, retryLimiter, reprocessJob);
+ router.put("/:id/paid", validId, validate(paidBodySchema, "body"), setPaid);
++router.put("/:id/vendor", validId, validate(vendorBodySchema, "body"), setVendor);
+ router.delete("/:id", validId, deleteJob);
+ 
+ export default router;
+\ No newline at end of file
+diff --git a/backend/src/services/insights.service.js b/backend/src/services/insights.service.js
+index dc0f211..82b8fbb 100644
+--- a/backend/src/services/insights.service.js
++++ b/backend/src/services/insights.service.js
+@@ -2,6 +2,7 @@ import { ExtractionResult } from "../models/ExtractionResult.js";
+ import { Job } from "../models/Job.js";
+ import { groupDuplicates } from "./duplicate.service.js";
+ import { vendorSummary, withoutCopies } from "./export.service.js";
++import { suggestVendors } from "./vendor.service.js";
+ 
+ // Payments due and spending totals, from completed invoices only. Duplicate copies are counted once; currencies are never added together.
+ 
+@@ -45,11 +46,21 @@ export const buildInsights = ({ jobs, results, today }) => {
+         payments[name] = list.slice(0, MAX_LISTED);
+     }
+ 
++    const named = jobs.filter((job) => results.get(String(job._id))?.vendorName);
++    const missingVendor = jobs
++        .filter((job) => !results.get(String(job._id))?.vendorName)
++        .map((job) => {
++            const r = results.get(String(job._id)) ?? {};
++            return { id: String(job._id), originalName: job.originalName, invoiceNumber: r.invoiceNumber ?? null, totalAmount: r.totalAmount ?? null, currency: r.currency ?? null };
++        });
++
+     return {
++        missingVendor: missingVendor.slice(0, MAX_LISTED),
++        missingVendorCount: missingVendor.length,
+         payments,
+         counts: { ...counts, noDueDate },
+         byMonth: [...months.values()].sort((a, b) => b.month.localeCompare(a.month)).map(({ cents, ...m }) => ({ ...m, total: cents / 100 })),
+-        byVendor: vendorSummary(jobs, results).rows.map(([vendor, currency, count, total]) => ({ vendor, currency: currency ?? null, count, total })),
++        byVendor: vendorSummary(named, results).rows.map(([vendor, currency, count, total]) => ({ vendor, currency: currency ?? null, count, total })),
+     };
+ };
+ 
+@@ -63,5 +74,8 @@ export const getInsights = async ({ ownerId, today }) => {
+     const completed = all.filter((j) => j.status === "completed");
+     const jobs = withoutCopies(completed, groupDuplicates(all, byJob));
+     const awaitingReview = all.filter((j) => j.status === "needs_review").length;
+-    return { ...buildInsights({ jobs, results: byJob, today }), awaitingReview };
++    const data = buildInsights({ jobs, results: byJob, today });
++    const suggestions = await suggestVendors({ ownerId, jobIds: data.missingVendor.map((item) => item.id) });
++    for (const item of data.missingVendor) item.suggestion = suggestions.get(item.id) ?? null;
++    return { ...data, awaitingReview };
+ };
+diff --git a/backend/src/services/vendor.service.js b/backend/src/services/vendor.service.js
+new file mode 100644
+index 0000000..c39a476
+--- /dev/null
++++ b/backend/src/services/vendor.service.js
+@@ -0,0 +1,47 @@
++import { ExtractionResult } from "../models/ExtractionResult.js";
++import { Job } from "../models/Job.js";
++import { ApiError } from "../utils/ApiError.js";
++import { logger } from "../utils/logger.js";
++import { recordEvent } from "./event.service.js";
++import { rememberVendor, suggestFromKnown } from "./vendorMemory.service.js";
++
++/** Map(job id -> suggested vendor) for those of the owner's invoices in `jobIds` that have no vendor. */
++export const suggestVendors = async ({ ownerId, jobIds }) => {
++    if (!jobIds.length) return new Map();
++    const completed = await Job.find({ owner: ownerId, status: "completed" }).distinct("_id");
++    const fields = "job vendorName extraFields +rawText";
++    const [missing, known] = await Promise.all([
++        ExtractionResult.find({ job: { $in: jobIds } }).select(fields).lean(),
++        ExtractionResult.find({ job: { $in: completed }, vendorName: { $nin: [null, ""] } }).select(fields).sort({ _id: -1 }).limit(500).lean(),
++    ]);
++    return suggestFromKnown(missing.filter((r) => !r.vendorName), known);
++};
++
++/** Fills in the vendor of a completed invoice that has none. */
++export const setVendor = async ({ jobId, ownerId, vendorName }) => {
++    // Another user's job and a missing job are the same 404
++    const job = await Job.findOne({ _id: jobId, owner: ownerId }).select("status").lean();
++    if (!job) throw ApiError.notFound("Job not found.");
++    // one still waiting for review has other things to check: it goes through the review form
++    if (job.status !== "completed") throw ApiError.conflict("Open this invoice and review it instead.");
++
++    const result = await ExtractionResult.findOne({ job: job._id }).select("+rawText").lean();
++    if (!result) throw ApiError.conflict("This job has no extraction result.");
++    if (result.vendorName) throw ApiError.conflict("This invoice already has a vendor.");
++
++    const saved = await ExtractionResult.findOneAndUpdate(
++        { _id: result._id, __v: result.__v },
++        {
++            $set: { vendorName, "fieldConfidence.vendorName": 1, reviewedBy: ownerId, reviewedAt: new Date() },
++            $pull: { validationErrors: "Vendor is missing." },
++            $push: { corrections: { field: "vendorName", oldValue: null, newValue: vendorName, changeType: "added", at: new Date() } },
++            $inc: { __v: 1 },
++        },
++        { new: true, runValidators: true }
++    ).lean();
++    if (!saved) throw ApiError.conflict("This result was changed just now. Reload and try again.");
++
++    await rememberVendor({ ownerId, result, vendorName, log: logger });
++    await recordEvent(job._id, "reviewed", "Vendor filled in.", { fields: ["vendorName"] });
++    return { vendorName };
++};
+diff --git a/backend/src/services/vendorMemory.service.js b/backend/src/services/vendorMemory.service.js
+index 747a5ff..cfb2c43 100644
+--- a/backend/src/services/vendorMemory.service.js
++++ b/backend/src/services/vendorMemory.service.js
+@@ -57,3 +57,25 @@ export const learnedVendor = async ({ ownerId, vendorName, extraFields, text, lo
+         return null;
+     }
+ };
++
++/**
++ * Names for invoices with no vendor, taken from checked invoices that carry the same seller tax ID.
++ * A tax ID seen with two different vendors (usually the buyer's own) suggests nothing. Returns Map(job id -> name).
++ */
++export const suggestFromKnown = (missing, known) => {
++    const taxKeys = (r) => vendorKeys({ extraFields: r.extraFields, text: r.rawText }).filter((k) => k.startsWith("tax:"));
++    const names = new Map(); // tax key -> Map(lower-case name -> name)
++    for (const result of known) {
++        if (!result.vendorName) continue;
++        for (const key of taxKeys(result)) {
++            if (!names.has(key)) names.set(key, new Map());
++            names.get(key).set(tidy(result.vendorName), result.vendorName);
++        }
++    }
++    const out = new Map();
++    for (const result of missing) {
++        const found = new Map(taxKeys(result).flatMap((key) => [...(names.get(key) ?? [])]));
++        if (found.size === 1) out.set(String(result.job), [...found.values()][0]);
++    }
++    return out;
++};
+diff --git a/backend/src/validators/job.schema.js b/backend/src/validators/job.schema.js
+index a1d8ec4..13c4c93 100644
+--- a/backend/src/validators/job.schema.js
++++ b/backend/src/validators/job.schema.js
+@@ -57,6 +57,7 @@ export const exportQuerySchema = listJobsQuerySchema
+ export const jobIdParamSchema = z.object({
+     id: z.string().regex(/^[a-f\d]{24}$/i, "Invalid job id."),
+ });
++export const vendorBodySchema = z.object({ vendorName: z.string().trim().min(2, "Enter the vendor's name.").max(200, "That name is too long.") });
+ export const paidBodySchema = z.object({ paid: z.boolean() });
+ export const nextReviewQuerySchema = z.object({ after: optional(z.string().regex(/^[a-f\d]{24}$/i, "Invalid job id.")) });
+ // "today" comes from the browser, so that "overdue" follows the user's calendar
+diff --git a/client/src/api/jobsApi.js b/client/src/api/jobsApi.js
+index 977f377..ef89c2e 100644
+--- a/client/src/api/jobsApi.js
++++ b/client/src/api/jobsApi.js
+@@ -65,6 +65,8 @@ export const reprocessJob = async (id) => unwrap(await api.post(`${jobUrl(id)}/r
+ 
+ export const setPaid = async (id, paid) => unwrap(await api.put(`${jobUrl(id)}/paid`, { paid }));
+ 
++export const setVendor = async (id, vendorName) => unwrap(await api.put(`${jobUrl(id)}/vendor`, { vendorName }));
++
+ /** { id (the next job that needs review, or null), waiting } */
+ export const nextForReview = async (after) => unwrap(await api.get("/jobs/next-review", { params: cleanParams({ after }) }));
+ 
+diff --git a/client/src/components/ExtractedFieldsForm.jsx b/client/src/components/ExtractedFieldsForm.jsx
+index b8fff47..652bbfc 100644
+--- a/client/src/components/ExtractedFieldsForm.jsx
++++ b/client/src/components/ExtractedFieldsForm.jsx
+@@ -117,7 +117,7 @@ function LineItems({ items }) {
+  * Shows the extraction result. `editable` turns it into a review form.
+  * onSave(body) receives exactly what PUT /jobs/:id/review expects. `serverErrors` is { fieldName: message }.
+  */
+-export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null }) {
++export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null, vendorSuggestion = null }) {
+     const [form, setForm] = useState(() => initialForm(result));
+     const [errors, setErrors] = useState({});
+     const [picker, setPicker] = useState("");
+@@ -242,6 +242,14 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
+                         />
+                     ))}
+                 </div>
++                {vendorSuggestion && !form.core.vendorName && (
++                    <p className="mt-2 text-[13px] text-muted">
++                        Same tax ID as an earlier invoice:{" "}
++                        <button type="button" className="font-medium text-brand hover:underline" onClick={() => setForm((f) => ({ ...f, core: { ...f.core, vendorName: vendorSuggestion } }))}>
++                            use “{vendorSuggestion}”
++                        </button>
++                    </p>
++                )}
+ 
+                 <div className="mt-7 border-t border-line pt-5">
+                     <h3 className="text-sm font-semibold text-ink">Extra fields</h3>
+diff --git a/client/src/components/MissingVendors.jsx b/client/src/components/MissingVendors.jsx
+new file mode 100644
+index 0000000..ebd4356
+--- /dev/null
++++ b/client/src/components/MissingVendors.jsx
+@@ -0,0 +1,65 @@
++import { useState } from "react";
++import { Link } from "react-router-dom";
++import toast from "react-hot-toast";
++import Button from "./Button.jsx";
++import Card from "./Card.jsx";
++import { getApiError } from "../api/axiosClient.js";
++import { setVendor } from "../api/jobsApi.js";
++import { formatCurrency } from "../utils/formatters.js";
++
++function Item({ item, onSaved }) {
++    const [name, setName] = useState("");
++    const [busy, setBusy] = useState(false);
++
++    const save = async (value) => {
++        setBusy(true);
++        try {
++            await setVendor(item.id, value.trim());
++            toast.success("Vendor saved.");
++            await onSaved();
++        } catch (err) {
++            toast.error(getApiError(err).message);
++        } finally {
++            setBusy(false);
++        }
++    };
++
++    return (
++        <li className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
++            <div className="min-w-0 flex-1">
++                <Link to={`/jobs/${item.id}`} className="block truncate font-medium text-ink underline">{item.originalName}</Link>
++                <span className="text-xs text-muted">
++                    {item.invoiceNumber ? `No. ${item.invoiceNumber} · ` : ""}{formatCurrency(item.totalAmount, item.currency)}
++                </span>
++            </div>
++            {item.suggestion && (
++                <Button variant="secondary" size="sm" disabled={busy} onClick={() => save(item.suggestion)} title="Matched by tax ID">
++                    Use “{item.suggestion}”
++                </Button>
++            )}
++            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim().length >= 2) save(name); }}>
++                <input
++                    aria-label={`Vendor for ${item.originalName}`}
++                    value={name}
++                    onChange={(e) => setName(e.target.value)}
++                    maxLength={200}
++                    placeholder="Vendor name"
++                    className="h-9 w-48 rounded-lg border border-line-strong bg-surface px-3 text-sm text-ink placeholder:text-faint"
++                />
++                <Button type="submit" size="sm" loading={busy} loadingText="Saving" disabled={name.trim().length < 2}>Save</Button>
++            </form>
++        </li>
++    );
++}
++
++export default function MissingVendors({ items, count, onSaved }) {
++    if (!items?.length) return null;
++    return (
++        <Card padded={false} className="overflow-hidden">
++            <h2 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">Missing vendor ({count})</h2>
++            <ul className="max-h-96 divide-y divide-line overflow-auto">
++                {items.map((item) => <Item key={item.id} item={item} onSaved={onSaved} />)}
++            </ul>
++        </Card>
++    );
++}
+diff --git a/client/src/hooks/useJob.js b/client/src/hooks/useJob.js
+index d95dc88..e9fbdd4 100644
+--- a/client/src/hooks/useJob.js
++++ b/client/src/hooks/useJob.js
+@@ -23,7 +23,7 @@ export function useJob(id) {
+             return getJob(id, { signal: controller.signal })
+                 .then((data) => {
+                     if (request !== requestRef.current) return;
+-                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
++                    setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], vendorSuggestion: data.vendorSuggestion ?? null, loading: false, error: null, notFound: false });
+                 })
+                 .catch((err) => {
+                     if (controller.signal.aborted || err?.code === "ERR_CANCELED" || quiet) return;
+@@ -41,7 +41,7 @@ export function useJob(id) {
+         getJob(id, { signal: controller.signal })
+             .then((data) => {
+                 if (request !== requestRef.current) return;
+-                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], loading: false, error: null, notFound: false });
++                setState({ job: data.job, result: data.result ?? null, events: data.events ?? [], duplicates: data.duplicates ?? [], math: data.math ?? [], vendorSuggestion: data.vendorSuggestion ?? null, loading: false, error: null, notFound: false });
+             })
+             .catch((err) => {
+                 if (controller.signal.aborted || err?.code === "ERR_CANCELED") return;
+diff --git a/client/src/pages/InsightsPage.jsx b/client/src/pages/InsightsPage.jsx
+index 5ce47dd..c753b24 100644
+--- a/client/src/pages/InsightsPage.jsx
++++ b/client/src/pages/InsightsPage.jsx
+@@ -1,6 +1,7 @@
+ import { useCallback, useEffect, useState } from "react";
+ import { Link } from "react-router-dom";
+ import Card from "../components/Card.jsx";
++import MissingVendors from "../components/MissingVendors.jsx";
+ import ErrorBanner from "../components/ErrorBanner.jsx";
+ import Spinner from "../components/Spinner.jsx";
+ import { getApiError } from "../api/axiosClient.js";
+@@ -80,6 +81,8 @@ export default function InsightsPage() {
+                 </p>
+             </header>
+ 
++            <MissingVendors items={data.missingVendor} count={data.missingVendorCount} onSaved={load} />
++
+             <div className="space-y-3">
+                 <h2 className="text-base font-semibold text-ink">Unpaid invoices by due date</h2>
+                 <div className="grid gap-4 lg:grid-cols-3">
+diff --git a/client/src/pages/JobDetailPage.jsx b/client/src/pages/JobDetailPage.jsx
+index 1dd8920..a380380 100644
+--- a/client/src/pages/JobDetailPage.jsx
++++ b/client/src/pages/JobDetailPage.jsx
+@@ -63,7 +63,7 @@ function ConfirmDelete({ name, busy, onCancel, onConfirm }) {
+ 
+ function JobDetail({ id }) {
+     const navigate = useNavigate();
+-    const { job, result, events, duplicates, math, loading, error, notFound, reload, retryLoad } = useJob(id);
++    const { job, result, events, duplicates, math, vendorSuggestion, loading, error, notFound, reload, retryLoad } = useJob(id);
+     const [busy, setBusy] = useState(null); // "retry" | "reprocess" | "delete" | "download" | "save"
+     const [shown, setShown] = useState(null); // the field highlighted on the preview
+     const [confirming, setConfirming] = useState(false);
+@@ -256,6 +256,7 @@ function JobDetail({ id }) {
+                                 serverErrors={saveError.fields}
+                                 formError={saveError.message}
+                                 locate={locate}
++                                vendorSuggestion={vendorSuggestion}
+                             />
+                         </div>
+                     )}
+diff --git a/client/src/utils/constants.js b/client/src/utils/constants.js
+index b4b9146..8e27ee6 100644
+--- a/client/src/utils/constants.js
++++ b/client/src/utils/constants.js
+@@ -97,7 +97,7 @@ export const CORE_FIELDS = [
+ ];
+ 
+ // The review form refuses to submit without these (the server checks the same three)
+-export const REQUIRED_CORE_FIELDS = ["invoiceNumber", "invoiceDate", "totalAmount"];
++export const REQUIRED_CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount"];
+ 
+ // Only for colouring a confidence value (0..1). The server decides what needs review, not these numbers.
+ export const CONFIDENCE_LEVELS = [

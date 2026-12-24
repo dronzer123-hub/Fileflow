@@ -38,3 +38,9 @@ export const loginSchema = z
             .max(72, "Invalid credentials."),
     })
     .strict();
+
+export const forgotPasswordSchema = z.object({ email: emailField }).strict();
+
+export const resetPasswordSchema = z
+    .object({ token: z.string().regex(/^[a-f0-9]{64}$/, "This reset link is invalid."), password: registerPassword })
+    .strict();

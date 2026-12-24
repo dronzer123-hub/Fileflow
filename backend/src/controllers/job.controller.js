@@ -11,6 +11,7 @@ import fsp from "node:fs/promises";
 import { ingestFiles } from "../services/ingest.service.js";
 import { ingestZip } from "../services/zip.service.js";
 import { Job } from "../models/Job.js";
+import * as vendorService from "../services/vendor.service.js";
 import { getInsights } from "../services/insights.service.js";
 
 // The fields the client needs for a job in a list, after an upload, or after a retry.
@@ -170,9 +171,11 @@ export const listJobs = asyncHandler(async (req, res) => {
 export const getJob = asyncHandler(async (req, res) => {
     const { job, result, events, duplicates, math } = await jobService.getJobDetail({ jobId: idFrom(req), ownerId: req.user._id });
 
+    const suggestions = result && !result.vendorName ? await vendorService.suggestVendors({ ownerId: req.user._id, jobIds: [job._id] }) : null;
+
     res.json({
         success: true,
-        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates, math },
+        data: { job: toJobDetail(job), result: toResult(result), events: events.map(toEvent), duplicates, math, vendorSuggestion: suggestions?.get(String(job._id)) ?? null },
     });
 });
 
@@ -206,6 +209,11 @@ export const reprocessJob = asyncHandler(async (req, res) => {
 
 export const setPaid = asyncHandler(async (req, res) => {
     const data = await jobService.setPaid({ jobId: idFrom(req), ownerId: req.user._id, paid: req.validated.body.paid });
+    res.json({ success: true, data });
+});
+
+export const setVendor = asyncHandler(async (req, res) => {
+    const data = await vendorService.setVendor({ jobId: idFrom(req), ownerId: req.user._id, vendorName: req.validated.body.vendorName });
     res.json({ success: true, data });
 });
 

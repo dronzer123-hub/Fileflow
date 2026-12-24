@@ -1,5 +1,6 @@
-import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import GoogleButton from "../components/GoogleButton.jsx";
 import AuthLayout from "../components/AuthLayout.jsx";
 import Button from "../components/Button.jsx";
 import TextField from "../components/TextField.jsx";
@@ -9,12 +10,17 @@ import { useAuth } from "../context/AuthContext.jsx";
 import { validateLogin } from "../utils/validators.js";
 
 export default function LoginPage() {
-    const { login, sessionError } = useAuth();
+    const { login, sessionError, completeOAuth } = useAuth();
     const [values, setValues] = useState({ email: "", password: "" });
     const [errors, setErrors] = useState({});
     const [formError, setFormError] = useState(null);
     const [submitting, setSubmitting] = useState(false);
     const refs = { email: useRef(null), password: useRef(null) };
+
+    const oauth = useSearchParams()[0].get("oauth");
+    useEffect(() => {
+        if (oauth === "success") completeOAuth().catch(() => setFormError("Google sign-in did not complete. Please try again."));
+    }, [oauth, completeOAuth]);
 
     const setField = (name) => (event) => {
         setValues((v) => ({ ...v, [name]: event.target.value }));
@@ -43,7 +49,7 @@ export default function LoginPage() {
         }
     };
 
-    const banner = formError ?? sessionError;
+    const banner = formError ?? (oauth === "failed" ? "Google sign-in failed. Please try again." : sessionError);
 
     return (
         <AuthLayout
@@ -90,10 +96,15 @@ export default function LoginPage() {
                     error={errors.password}
                 />
 
+                <p className="-mt-2 text-right text-sm">
+                    <Link to="/forgot-password" className="font-medium text-brand hover:underline">Forgot password?</Link>
+                </p>
+
                 <Button type="submit" size="lg" full loading={submitting} loadingText="Logging in">
                     Log in
                 </Button>
             </form>
+            <GoogleButton />
         </AuthLayout>
     );
 }

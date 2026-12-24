@@ -97,7 +97,7 @@ export const CORE_FIELDS = [
 ];
 
 // The review form refuses to submit without these (the server checks the same three)
-export const REQUIRED_CORE_FIELDS = ["invoiceNumber", "invoiceDate", "totalAmount"];
+export const REQUIRED_CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount"];
 
 // Only for colouring a confidence value (0..1). The server decides what needs review, not these numbers.
 export const CONFIDENCE_LEVELS = [

@@ -10,12 +10,13 @@ import { validateInvoice } from "../pipeline/validation/validator.js";
 import { rememberVendor } from "../services/vendorMemory.service.js";
 
 const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
-const REQUIRED_FIELDS = ["invoiceNumber", "invoiceDate", "totalAmount"]; // a completed invoice must have these
+const REQUIRED_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount"]; // a completed invoice must have these
 const MAX_EXTRA_FIELDS = 50; // same limit as the ExtractionResult model
 
 const FIELD_NAMES = {
     invoiceNumber: "Invoice number",
     invoiceDate: "Invoice date",
+    vendorName: "Vendor",
     totalAmount: "Total amount",
 };
 

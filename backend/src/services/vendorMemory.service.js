@@ -57,3 +57,25 @@ export const learnedVendor = async ({ ownerId, vendorName, extraFields, text, lo
         return null;
     }
 };
+
+/**
+ * Names for invoices with no vendor, taken from checked invoices that carry the same seller tax ID.
+ * A tax ID seen with two different vendors (usually the buyer's own) suggests nothing. Returns Map(job id -> name).
+ */
+export const suggestFromKnown = (missing, known) => {
+    const taxKeys = (r) => vendorKeys({ extraFields: r.extraFields, text: r.rawText }).filter((k) => k.startsWith("tax:"));
+    const names = new Map(); // tax key -> Map(lower-case name -> name)
+    for (const result of known) {
+        if (!result.vendorName) continue;
+        for (const key of taxKeys(result)) {
+            if (!names.has(key)) names.set(key, new Map());
+            names.get(key).set(tidy(result.vendorName), result.vendorName);
+        }
+    }
+    const out = new Map();
+    for (const result of missing) {
+        const found = new Map(taxKeys(result).flatMap((key) => [...(names.get(key) ?? [])]));
+        if (found.size === 1) out.set(String(result.job), [...found.values()][0]);
+    }
+    return out;
+};

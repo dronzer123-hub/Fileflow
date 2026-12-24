@@ -10,7 +10,7 @@ const DUMMY_HASH = bcrypt.hashSync("not-a-real-password", 10);
 const invalidCredentials = () => ApiError.unauthorized("Invalid credentials.");
 
 // Creates a fresh access + refresh token pair and stores the refresh hash
-const issueTokens = async (user) => {
+export const issueTokens = async (user) => {
     const accessToken = user.generateAccessToken();
     const refreshToken = user.generateRefreshToken();
 
@@ -39,7 +39,7 @@ export const registerUser = async (input) => {
 export const loginUser = async ({ email, password }) => {
     const user = await User.findOne({ email }).select("+password");
 
-    const passwordMatches = user
+    const passwordMatches = user?.password
         ? await user.isPasswordCorrect(password)
         : await bcrypt.compare(password, DUMMY_HASH).then(() => false);
 

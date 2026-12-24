@@ -117,7 +117,7 @@ function LineItems({ items }) {
  * Shows the extraction result. `editable` turns it into a review form.
  * onSave(body) receives exactly what PUT /jobs/:id/review expects. `serverErrors` is { fieldName: message }.
  */
-export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null }) {
+export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null, vendorSuggestion = null }) {
     const [form, setForm] = useState(() => initialForm(result));
     const [errors, setErrors] = useState({});
     const [picker, setPicker] = useState("");
@@ -242,6 +242,14 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                         />
                     ))}
                 </div>
+                {vendorSuggestion && !form.core.vendorName && (
+                    <p className="mt-2 text-[13px] text-muted">
+                        Same tax ID as an earlier invoice:{" "}
+                        <button type="button" className="font-medium text-brand hover:underline" onClick={() => setForm((f) => ({ ...f, core: { ...f.core, vendorName: vendorSuggestion } }))}>
+                            use “{vendorSuggestion}”
+                        </button>
+                    </p>
+                )}
 
                 <div className="mt-7 border-t border-line pt-5">
                     <h3 className="text-sm font-semibold text-ink">Extra fields</h3>
