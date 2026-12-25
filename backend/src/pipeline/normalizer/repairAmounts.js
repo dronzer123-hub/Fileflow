@@ -24,22 +24,26 @@ export const repairAmounts = ({ fields, fieldConfidence, extraFields, lineItems 
     const subtotal = money(extraFields.find((e) => e.key === "subtotal" || /^sub\s*-?\s*total/i.test(e.label)));
     if (subtotal === null) return;
 
-    // 1. Line items must add up to the printed subtotal. Fix only if exactly one row can explain the gap.
+    // What subtotal + charges - discounts comes to
+    const expected = extraFields.reduce((total, e) => {
+        if (DISCOUNT.test(e.label)) return total - (money(e) ?? 0);
+        return CHARGE.test(e.label) ? total + (money(e) ?? 0) : total;
+    }, subtotal);
+
+    // 1. Line items must add up to the subtotal, or to the full amount when the shipping or tax row
+    //    was picked up as an item too. Fix only if exactly one row can explain the gap.
     const sum = lineItems.reduce((total, item) => total + cents(item.amount ?? 0), 0);
-    if (sum !== cents(subtotal)) {
+    const targets = [cents(subtotal), cents(expected)];
+    if (!targets.includes(sum)) {
         const fixes = lineItems.flatMap((item) => {
             const amount = item.amount == null ? null : dropFirstDigit(item.amount);
-            return amount !== null && sum - cents(item.amount) + cents(amount) === cents(subtotal) ? [{ item, amount }] : [];
+            return amount !== null && targets.includes(sum - cents(item.amount) + cents(amount)) ? [{ item, amount }] : [];
         });
         if (fixes.length === 1) fixes[0].item.amount = fixes[0].amount;
     }
 
     // 2. The total must be subtotal + charges - discounts
     if (fields.totalAmount == null) return;
-    const expected = extraFields.reduce((total, e) => {
-        if (DISCOUNT.test(e.label)) return total - (money(e) ?? 0);
-        return CHARGE.test(e.label) ? total + (money(e) ?? 0) : total;
-    }, subtotal);
     const repaired = dropFirstDigit(fields.totalAmount);
     if (cents(fields.totalAmount) !== cents(expected) && repaired !== null && cents(repaired) === cents(expected)) {
         fields.totalAmount = repaired;

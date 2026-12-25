@@ -217,10 +217,13 @@ const ADDRESS_LINE = /^(?:unit|suite|ste|apt|apartment|floor|flat|plot|room|po b
 const COMPANY_WORD = /\b(?:inc|incorporated|ltd|limited|llc|llp|corp|corporation|co|company|gmbh|pvt|pty|plc|ag|sa|bv|traders|enterprises?|industries|solutions|services|interiors|group|associates|technologies|systems|stores?|mart|foundation|trust|hostel|library|consulting)\b\.?/i;
 const SECTION_HEAD = /^[^\p{L}]{0,4}(?:invoice\s+to|bill(?:ed)?\s*to|ship(?:ped)?\s*to|sold\s+to|customer|client|buyer|deliver(?:y)?\s+to)\b/iu;
 
+// A letterhead printed on one line: "Northwind Tools Ltd. 12 Harbour Road ..." -> the name before the street number
+const NAME_THEN_STREET = /^(.{2,60}?\b(?:inc|ltd|limited|llc|llp|corp|gmbh|plc)\b\.?)\s*,?\s+\d{1,6}\s+\p{L}/iu;
+
 const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
     // Also stop at anything that reads like a column header, even if the table parser could not use it
-    const headerAt = allLines.findIndex((l) => /\b(?:description|particulars)\b/i.test(l) && /\b(?:qty|quantity|price|rate|amount)\b/i.test(l));
+    const headerAt = allLines.findIndex((l) => /\b(?:descri\w*|particulars)\b/i.test(l) && /\b(?:qty|quantity|price|rate|amount|total)\b/i.test(l));
     const end = Math.min(tableStart ?? allLines.length, headerAt === -1 ? allLines.length : headerAt);
     const lines = allLines.slice(0, end);
     const firstSection = lines.findIndex((line) => SECTION_HEAD.test(line));
@@ -252,6 +255,16 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
         !TITLE_LINES.has(normalizeLabel(text)) && (text.match(/\p{L}/gu) ?? []).length >= 3 &&
         !DATE_REGEX.test(text) && !AMOUNT_WHOLE.test(text) && !ADDRESS_LINE.test(text) && !SECTION_HEAD.test(text) &&
         !/\d{5,}/.test(text);
+
+    // A company name followed by its street address, at the top of the page or in the footer.
+    // The "Bill To" block is skipped, so the customer's own address is not taken.
+    let billTo = 0;
+    for (let i = 0; i < allLines.length; i++) {
+        if (SECTION_HEAD.test(allLines[i])) billTo = 5;
+        const name = billTo > 0 ? null : allLines[i].match(NAME_THEN_STREET)?.[1];
+        if (billTo > 0 && allLines[i]) billTo--;
+        if (name) return { raw: name, confidence: 0.6, line: i + 1, label: null, source: "letterhead-guess" };
+    }
 
     // 1. the first top line that looks like a company name (Inc, Ltd, GmbH ...), skipping "Invoice to" blocks
     let seenTop = 0;
