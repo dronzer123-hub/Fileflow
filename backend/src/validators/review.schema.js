@@ -129,6 +129,22 @@ const extraFieldsSchema = z
     .strict()
     .default({ set: [], remove: [] });
 
+// ---------------------------------------------------------------- line items
+const cell = z.number().finite().min(-1e12).max(1e12).nullable().optional();
+const lineItemsSchema = z
+    .array(
+        z
+            .object({
+                row: z.number().int().min(0).optional(), // which stored row this was, to keep its extra columns
+                description: z.string().transform(tidy).pipe(z.string().max(300, "Description cannot be longer than 300 characters.")).optional(),
+                quantity: cell,
+                unitPrice: cell,
+                amount: cell,
+            })
+            .strict()
+    )
+    .max(200, "An invoice can have at most 200 line items.");
+
 // ---------------------------------------------------------------- the whole request
 /**
  * Body of the review request:
@@ -147,13 +163,14 @@ export const makeReviewSchema = (registry = []) => {
         .object({
             fields: coreFieldsSchema.default({}),
             extraFields: extraFieldsSchema,
+            lineItems: lineItemsSchema.optional(), // the whole table, sent only when it was edited
         })
         .strict()
         .superRefine((body, ctx) => {
             const { set, remove } = body.extraFields;
 
             // Something must actually change
-            if (Object.keys(body.fields).length === 0 && set.length === 0 && remove.length === 0) {
+            if (Object.keys(body.fields).length === 0 && set.length === 0 && remove.length === 0 && !body.lineItems) {
                 ctx.addIssue({ code: "custom", path: [], message: "Nothing to update: send at least one changed field." });
             }
 

@@ -31,7 +31,7 @@ const DATE_PATTERN = [
     "\\b\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}\\b", // 2024-03-12
     "\\b\\d{1,2}[-/.]\\d{1,2}[-/.]\\d{2,4}\\b", // 12/03/2024, 12-03-24
     `\\b\\d{1,2}(?:st|nd|rd|th)?[\\s-]+(?:${MONTHS})\\.?,?[\\s-]+\\d{2,4}\\b`, // 12 March 2024, 05-Jan-2024
-    `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?[.,]?\\s+\\d{4}\\b`, // March 12, 2024
+    `\\b(?:${MONTHS})\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?(?:[.,]\\s*|\\s+)\\d{4}\\b`, // March 12, 2024
 ].join("|");
 const DATE_REGEX = new RegExp(DATE_PATTERN, "i");
 const DATE_WHOLE = new RegExp(`^(?:${DATE_PATTERN})$`, "i");
@@ -168,8 +168,11 @@ const findHits = (line, index, maxWords) => {
     return hits;
 };
 
+// OCR reads the ":" before an amount as "1" ("Sub Total : 1421" -> "1 1421"). A lone 1 before four or
+// more digits is not how thousands are grouped, so it is dropped.
+const STRAY_COLON = /^[1|!;]\s+(?=[$\u20AC\u00A3\u20B9]?\d{4,}(?:\.\d{1,2})?$)/;
 const cleanValue = (text) =>
-    (text ?? "").split(COLUMN_GAP)[0].replace(/[\s,;:|]+$/, "").replace(/\s+/g, " ").trim();
+    (text ?? "").split(COLUMN_GAP)[0].trim().replace(STRAY_COLON, "").replace(/[\s,;:|]+$/, "").replace(/\s+/g, " ").trim();
 
 // ---------------------------------------------------------------- confidence
 const baseConfidence = (strength, source) =>
@@ -220,6 +223,11 @@ const SECTION_HEAD = /^[^\p{L}]{0,4}(?:invoice\s+to|bill(?:ed)?\s*to|ship(?:ped)
 // A letterhead printed on one line: "Northwind Tools Ltd. 12 Harbour Road ..." -> the name before the street number
 const NAME_THEN_STREET = /^(.{2,60}?\b(?:inc|ltd|limited|llc|llp|corp|gmbh|plc)\b\.?)\s*,?\s+\d{1,6}\s+\p{L}/iu;
 
+// The same without "Ltd" or "Inc": a name in capitals, then a numbered street ("BLUE STREAK ELECTRONICS 30 Moyal Court")
+const CAPS_NAME_THEN_STREET = /^(\p{Lu}[\p{Lu}&.' -]{4,50}?)\s*,?\s+\d{1,6}\s+(?:[\p{L}.'-]+\s+){0,3}(?:[Cc]ourt|[Rr]oad|[Ss]treet|[Aa]venue|[Dd]rive|[Bb]oulevard|[Bb]lvd|[Ll]ane|[Cc]rescent|[Pp]arkway)\b/u;
+const letterheadName = (line) =>
+    line.split(COLUMN_GAP).map((cell) => (cell.trim().match(NAME_THEN_STREET) ?? cell.trim().match(CAPS_NAME_THEN_STREET))?.[1]).find(Boolean);
+
 const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     // The vendor is never inside the items table, nor in the few lines of a "Bill To" block
     // Also stop at anything that reads like a column header, even if the table parser could not use it
@@ -261,9 +269,14 @@ const guessVendorFromTopLines = (allLines, hitsByLine, tableStart) => {
     let billTo = 0;
     for (let i = 0; i < allLines.length; i++) {
         if (SECTION_HEAD.test(allLines[i])) billTo = 5;
-        const name = billTo > 0 ? null : allLines[i].match(NAME_THEN_STREET)?.[1];
+        const name = billTo > 0 ? null : letterheadName(allLines[i]);
         if (billTo > 0 && allLines[i]) billTo--;
-        if (name) return { raw: name, confidence: 0.6, line: i + 1, label: null, source: "letterhead-guess" };
+        if (name) {
+            // A second company with its address just below the seller's, with no heading, is who is billed
+            const below = allLines.slice(i + 1, i + 8);
+            const customer = below.some((l) => SECTION_HEAD.test(l)) ? undefined : below.map(letterheadName).find((n) => n && n !== name);
+            return { raw: name, confidence: 0.6, line: i + 1, label: null, source: "letterhead-guess", customer };
+        }
     }
 
     // 1. the first top line that looks like a company name (Inc, Ltd, GmbH ...), skipping "Invoice to" blocks
@@ -379,6 +392,17 @@ export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) =
             if (/^[\p{L}][\p{L} ]{0,25}:\s*$/u.test(hit.value + (/:\s*$/.test(rawValue.trim()) ? ":" : ""))) hit.value = "";
         });
 
+        // "Bill from      Bill To": two blocks side by side, so the names are the two cells of the next line
+        const headings = line.split(COLUMN_GAP).map((c) => c.trim()).filter(Boolean);
+        if (headings.length === 2 && /^bill(?:ed)?\s+from:?$/i.test(headings[0]) && SECTION_HEAD.test(headings[1])) {
+            const next = nextNonEmpty(li);
+            const cells = next === -1 ? [] : lines[next].split(COLUMN_GAP).map((c) => c.trim()).filter(Boolean);
+            if (cells.length === 2) {
+                hits.forEach((hit) => record(hit, cells[hit.start <= 3 ? 0 : 1], "column", li));
+                return;
+            }
+        }
+
         const allEmpty = hits.every((hit) => !hit.value);
 
         // A header row of labels with the values on the next line, in the same order
@@ -403,7 +427,9 @@ export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) =
             if (nextHits.length > 0 && nextHits[0].start <= 3) return; // the next line is another label
 
             // Addresses run over several lines
-            if (hit.entry.type === "extra" && /address/.test(hit.entry.key)) {
+            // "Bill To" asks for who is billed (the name); "Billing address" asks for the whole block
+            const wantsName = /^\W*(?:bill(?:ed)?\s*to|sold\s+to|invoice\s+to)\b/i.test(line.slice(hit.start));
+            if (hit.entry.type === "extra" && /address/.test(hit.entry.key) && !wantsName) {
                 const block = [];
                 for (let i = next; i < lines.length && block.length < 4 && lines[i] && hitsByLine[i].length === 0; i++) {
                     block.push(lines[i]);
@@ -504,10 +530,31 @@ export const parseWithRules = ({ text, registry = [], tableRows: columnRows }) =
             const key = `${normalizeLabel(label)}=${value.toLowerCase()}`;
             if (seenUnknown.has(key)) continue;
             seenUnknown.add(key);
-            extras.push({ label, rawValue: value, confidence: 0.4, line: li + 1 });
+            extras.push({ label, rawValue: value.replace(STRAY_COLON, ""), confidence: 0.4, line: li + 1 });
             if (extras.length >= MAX_EXTRAS) break;
         }
     });
+
+    const customer = core.vendorName?.customer;
+    if (customer && !extras.some((e) => /bill(?:ed)?\s*to|sold\s+to/i.test(e.label))) {
+        extras.push({ label: "Bill To", rawValue: customer, confidence: 0.5, line: core.vendorName.line + 1, key: index.get("bill to")?.key });
+    }
+
+    // Tax lines under the table ("Sales Tax 8%    $12.48", "CGST @ 9% : 450.00") have the rate in the label, so
+    // the label lookup above misses them. Each becomes its own field, named as printed.
+    const TAX_LINE = /^((?:(?:sales|service|total)\s+tax|tax(?:\s+amount)?|vat|gst|cgst|sgst|igst|utgst|hst|pst|qst|cess|tds)(?:\s*[@(]?\s*\d{1,2}(?:\.\d+)?\s*%\s*\)?)?)\s*:?\s*((?:[$\u20AC\u00A3\u20B9]|rs\.?|inr|usd)?\s*\d[\d,]*(?:\.\d{1,2})?)$/i;
+    for (const [li, line] of lines.entries()) {
+        const m = line.trim().replace(/\s+/g, " ").match(TAX_LINE);
+        // a bare whole number with no currency mark or colon could be a count or a code
+        if (!m || (!/[$\u20AC\u00A3\u20B9.,]|rs|inr|usd/i.test(m[2]) && !line.includes(":"))) continue;
+        const label = m[1].trim();
+        const name = normalizeLabel(label.replace(/[@(]?\s*\d{1,2}(?:\.\d+)?\s*%\s*\)?/, ""));
+        const key = index.get(name)?.key;
+        const same = extras.findIndex((e) => normalizeLabel(e.label) === normalizeLabel(label) || (key && e.key === key));
+        const field = { label, rawValue: m[2].trim(), confidence: 0.85, key, line: li + 1 };
+        if (same === -1) extras.push(field);
+        else extras[same] = field;
+    }
 
     // "ND 14571": a US address. Slash dates in such a document are month-first.
     const US_STATES = "AL|AK|AZ|AR|CA|CO|CT|DE|DC|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY";

@@ -105,6 +105,25 @@ export const buildReviewUpdate = ({ result, body, registry = [], now = new Date(
     }
     if (summary.extrasAdded.length || summary.extrasEdited.length || summary.extrasRemoved.length) set.extraFields = extras;
 
+    // ---- line items (the table is replaced as a whole)
+    const stored = result.lineItems ?? [];
+    let lineItems = stored;
+    if (body.lineItems) {
+        const clean = (item) => ({
+            description: item.description || undefined,
+            quantity: item.quantity ?? undefined,
+            unitPrice: item.unitPrice ?? undefined,
+            amount: item.amount ?? undefined,
+        });
+        const next = body.lineItems.map((item) => ({ ...clean(item), extraColumns: stored[item.row]?.extraColumns }));
+        if (JSON.stringify(next.map(clean)) !== JSON.stringify(stored.map(clean))) {
+            lineItems = next;
+            set.lineItems = next;
+            corrections.push({ field: "lineItems", oldValue: stored.map(clean), newValue: next.map(clean), changeType: "edited", at: now });
+            summary.lineItems = true;
+        }
+    }
+
     // ---- a reviewed invoice must at least have its three key values
     const missing = REQUIRED_FIELDS.filter((field) => isEmpty(nextFields[field]));
     if (missing.length) {
@@ -118,9 +137,10 @@ export const buildReviewUpdate = ({ result, body, registry = [], now = new Date(
     // add up) is kept as a note: the person has seen the invoice, so it does not block completion.
     const validationErrors = validateInvoice({
         fields: nextFields,
-        lineItems: result.lineItems ?? [],
+        lineItems,
         extraFields: extras,
         registry,
+        text: result.rawText,
     });
     set.validationErrors = validationErrors;
 
@@ -202,6 +222,7 @@ export const submitReview = asyncHandler(async (req, res) => {
             result: {
                 ...Object.fromEntries(CORE_FIELDS.map((field) => [field, saved[field] ?? null])),
                 extraFields: saved.extraFields ?? [],
+                lineItems: saved.lineItems ?? [],
                 fieldConfidence: saved.fieldConfidence ?? {},
                 validationErrors,
                 reviewedAt,

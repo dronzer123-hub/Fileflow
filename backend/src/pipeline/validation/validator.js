@@ -67,15 +67,36 @@ const checkSanity = ({ invoiceNumber, invoiceDate, totalAmount }, errors, now) =
 // ---------------------------------------------------------------- line items
 // Item totals often exclude tax, so a plain "sum equals total" check would raise false alarms.
 // We accept: sum == total, or sum + the invoice's known tax extras == total.
-// Tax, shipping and discount lines printed under the table, e.g. "Shipping & Handling   $10.00"
+// Tax, shipping and discounts come from the extracted fields (which may have been corrected in review).
+// A kind of charge that is not among the fields is taken from the line printed on the invoice.
 const CHARGE_LINE = /^(sales tax|tax|vat|gst|cgst|sgst|igst|shipping|freight|delivery|handling|discount)\b.*?(?:[$\u20B9\u20AC\u00A3]\s*(\d[\d,]*(?:\.\d{1,2})?)|(\d[\d,]*\.\d{2}))$/i;
-const printedCharges = (text) =>
-    String(text ?? "").split("\n").reduce((sum, line) => {
+const SHIPPING = /shipping|handling|handing|freight|delivery|\bs\s?&\s?h\b/i;
+
+const printedCharges = (text) => {
+    const found = {};
+    for (const line of String(text ?? "").split("\n")) {
         const m = line.trim().match(CHARGE_LINE);
-        if (!m) return sum;
+        if (!m) continue;
         const value = Number((m[2] ?? m[3]).replace(/,/g, ""));
-        return sum + (m[1].toLowerCase() === "discount" ? -value : value);
-    }, 0);
+        const kind = /discount/i.test(m[1]) ? "discount" : SHIPPING.test(m[1]) ? "shipping" : "tax";
+        found[kind] = (found[kind] ?? 0) + (kind === "discount" ? -value : value);
+    }
+    return found;
+};
+
+const fieldCharges = (extraFields, registry) => {
+    const taxKeys = new Set((registry ?? []).filter((d) => d.category === "tax").map((d) => d.key));
+    const found = {};
+    for (const extra of extraFields ?? []) {
+        const name = `${extra.label ?? ""} ${extra.key ?? ""}`;
+        const value = Number(extra.parsedValue ?? String(extra.value ?? "").replace(/[^\d.-]/g, ""));
+        // a rate ("8%") or a registration number is not an amount of money
+        if (!Number.isFinite(value) || /%/.test(String(extra.value)) || /\brate\b|_rate|\bid\b|number/i.test(name)) continue;
+        const kind = /discount/i.test(name) ? "discount" : SHIPPING.test(name) ? "shipping" : taxKeys.has(extra.key) || /\b(?:tax|vat|gst|cgst|sgst|igst|hst|pst|qst|cess)\b/i.test(extra.label ?? "") ? "tax" : null;
+        if (kind) found[kind] = (found[kind] ?? 0) + (kind === "discount" ? -Math.abs(value) : value);
+    }
+    return found;
+};
 
 // Returns { matches, sum, tax }, or null when the line items cannot be compared with the total
 export const compareLineItems = ({ totalAmount }, lineItems, extraFields, registry, text) => {
@@ -87,29 +108,24 @@ export const compareLineItems = ({ totalAmount }, lineItems, extraFields, regist
     const tolerance = Math.max(SUM_TOLERANCE_ABS, totalAmount * SUM_TOLERANCE_REL);
     if (Math.abs(sum - totalAmount) <= tolerance) return { matches: true, sum, tax: 0 };
 
-    const charges = printedCharges(text);
-    if (charges !== 0 && Math.abs(sum + charges - totalAmount) <= tolerance) return { matches: true, sum, tax: charges };
-
-    const taxKeys = new Set(
-        (registry ?? []).filter((definition) => definition.category === "tax").map((definition) => definition.key)
-    );
-    const tax = (extraFields ?? [])
-        .filter((extra) => taxKeys.has(extra.key) && typeof extra.parsedValue === "number")
-        .reduce((acc, extra) => acc + extra.parsedValue, 0);
-    const matches = tax > 0 && Math.abs(sum + tax - totalAmount) <= tolerance;
-    return { matches, sum, tax };
+    const all = { ...printedCharges(text), ...fieldCharges(extraFields, registry) };
+    const charges = Object.values(all).reduce((total, value) => total + value, 0);
+    return { matches: charges !== 0 && Math.abs(sum + charges - totalAmount) <= tolerance, sum, charges };
 };
 
 const checkLineItemSum = (fields, lineItems, extraFields, registry, errors, text) => {
     const result = compareLineItems(fields, lineItems, extraFields, registry, text);
     if (!result || result.matches) return;
-    const { sum, tax } = result;
+    const { sum, charges } = result;
     const { totalAmount } = fields;
+    if (charges) {
+        errors.push(`Line items (${money(sum)}) plus shipping, tax and other charges (${money(charges)}) come to ${money(sum + charges)}, but the total is ${money(totalAmount)}.`);
+        return;
+    }
+    // Rows that match the printed subtotal are right: the rest of the total is charges that were not read
+    if (itemsCheck({ text, lineItems })?.ok) return;
 
-    errors.push(
-        `Line items add up to ${money(sum)} but the total is ${money(totalAmount)}` +
-            (tax > 0 ? ` (still different after adding ${money(tax)} of tax).` : ".")
-    );
+    errors.push(`Line items add up to ${money(sum)} but the total is ${money(totalAmount)}.`);
 };
 
 // ---------------------------------------------------------------- extra fields

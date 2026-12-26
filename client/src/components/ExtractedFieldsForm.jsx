@@ -1,11 +1,12 @@
 import { useMemo, useState } from "react";
 import Button from "./Button.jsx";
 import Card from "./Card.jsx";
+import LineItemsEditor from "./LineItemsEditor.jsx";
 import TextField from "./TextField.jsx";
 import { AlertIcon, PlusIcon, TrashIcon } from "./icons.jsx";
 import { CORE_FIELDS, EXTRACTION_METHOD_LABELS, EMPTY_VALUE } from "../utils/constants.js";
 import { confidenceLevel, formatConfidence, formatCurrency, formatDate, formatDateTime, formatNumber } from "../utils/formatters.js";
-import { buildReviewBody, initialForm, showValue, slugifyKey, validateForm, validationLines, valueTypeFor } from "../utils/reviewForm.js";
+import { buildLineItems, buildReviewBody, initialForm, initialItems, itemsChanged, itemsValid, showValue, slugifyKey, validateForm, validationLines, valueTypeFor } from "../utils/reviewForm.js";
 
 /** "98%" with a colour. In the form, low values also tint the input so the reviewer looks there first. */
 function ConfidenceChip({ value }) {
@@ -79,13 +80,41 @@ function ReadOnly({ result, locate }) {
     );
 }
 
-/* ------------------------------------------------------------------ line items (read-only) */
-function LineItems({ items }) {
-    if (!items?.length) return null;
-    const pick = (row, ...keys) => keys.map((k) => row?.[k]).find((v) => v !== undefined && v !== null && v !== "");
+/* ------------------------------------------------------------------ line items */
+// For a completed invoice: a table with its own Edit and Save buttons
+function CompletedLineItems({ result, saving, onSave, error }) {
+    const [rows, setRows] = useState(null); // null = not editing
+    const [problem, setProblem] = useState(null);
+    if (rows === null) return <LineItems items={result.lineItems} onEdit={() => setRows(initialItems(result))} />;
+
+    const save = () => {
+        if (!itemsValid(rows)) return setProblem("Qty, unit price and amount must be numbers.");
+        setProblem(null);
+        if (!itemsChanged(rows, result)) return setRows(null);
+        onSave?.({ fields: {}, lineItems: buildLineItems(rows) });
+    };
     return (
         <Card padded={false} className="mt-5 overflow-hidden">
             <h3 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">Line items</h3>
+            <LineItemsEditor items={rows} onChange={setRows} />
+            {(problem || error) && <p role="alert" className="px-5 text-[13px] text-danger-ink">{problem || error}</p>}
+            <div className="flex justify-end gap-2 border-t border-line px-5 py-3">
+                <Button variant="ghost" disabled={saving} onClick={() => setRows(null)}>Cancel</Button>
+                <Button loading={saving} loadingText="Saving" onClick={save}>Save line items</Button>
+            </div>
+        </Card>
+    );
+}
+
+function LineItems({ items = [], onEdit }) {
+    if (!items.length && !onEdit) return null;
+    const pick = (row, ...keys) => keys.map((k) => row?.[k]).find((v) => v !== undefined && v !== null && v !== "");
+    return (
+        <Card padded={false} className="mt-5 overflow-hidden">
+            <div className="flex items-center justify-between border-b border-line px-5 py-3">
+                <h3 className="text-sm font-semibold text-ink">Line items</h3>
+                {onEdit && <Button variant="secondary" size="sm" onClick={onEdit}>Edit line items</Button>}
+            </div>
             <div className="overflow-x-auto">
                 <table className="w-full min-w-[28rem] text-left text-sm">
                     <thead className="text-xs tracking-wide text-muted uppercase">
@@ -119,6 +148,7 @@ function LineItems({ items }) {
  */
 export default function ExtractedFieldsForm({ result, editable = false, registry = [], saving = false, onSave, serverErrors = {}, formError = null, locate = null, vendorSuggestion = null }) {
     const [form, setForm] = useState(() => initialForm(result));
+    const [items, setItems] = useState(() => initialItems(result));
     const [errors, setErrors] = useState({});
     const [picker, setPicker] = useState("");
     const [customLabel, setCustomLabel] = useState("");
@@ -163,6 +193,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
     const submit = (event) => {
         event.preventDefault();
         const found = validateForm(form);
+        if (!itemsValid(items)) found.lineItems = "Qty, unit price and amount must be numbers.";
         setErrors(found);
         if (Object.keys(found).length) {
             // Move the keyboard to the first problem
@@ -170,7 +201,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
             document.querySelector(`[data-field="${first}"]`)?.focus();
             return;
         }
-        onSave?.(buildReviewBody(form));
+        onSave?.({ ...buildReviewBody(form), ...(itemsChanged(items, result) && { lineItems: buildLineItems(items) }) });
     };
 
     const header = (
@@ -203,7 +234,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                     {warningBox}
                     <ReadOnly result={result} locate={locate} />
                 </Card>
-                <LineItems items={result.lineItems} />
+                <CompletedLineItems result={result} saving={saving} onSave={onSave} error={formError} />
             </div>
         );
     }
@@ -334,6 +365,7 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                             disabled={saving}
                             onClick={() => {
                                 setForm(initialForm(result));
+                                setItems(initialItems(result));
                                 setErrors({});
                             }}
                         >
@@ -345,7 +377,14 @@ export default function ExtractedFieldsForm({ result, editable = false, registry
                     </div>
                 </div>
             </Card>
-            <LineItems items={result.lineItems} />
+            <Card padded={false} className="mt-5 overflow-hidden">
+                <h3 className="border-b border-line px-5 py-3 text-sm font-semibold text-ink">Line items</h3>
+                <LineItemsEditor items={items} onChange={setItems} />
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-5 py-3">
+                    <p className={`text-[13px] ${shownErrors.lineItems ? "text-danger-ink" : "text-muted"}`}>{shownErrors.lineItems ?? "Line item changes are saved with the review."}</p>
+                    <Button type="submit" loading={saving} loadingText="Saving">Save review</Button>
+                </div>
+            </Card>
         </form>
     );
 }

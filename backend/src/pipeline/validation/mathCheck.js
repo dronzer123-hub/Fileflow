@@ -3,7 +3,7 @@
 
 const MONEY_END = /(?:[$\u20B9\u20AC\u00A3]|rs\.?|inr|usd)?\s*(-?\d[\d,]*(?:\.\d{1,2})?)\)?$/i;
 const SUBTOTAL = /^sub\s*-?\s*total\b/i;
-const CHARGE = /^(sales tax|tax|vat|gst|cgst|sgst|igst|shipping|freight|delivery|handling|discount)\b/i;
+const CHARGE = /^(sales tax|tax|vat|gst|cgst|sgst|igst|shipping|s\s?&\s?h|freight|delivery|handling|discount)\b/i;
 const TAX = /tax|vat|gst/i;
 const ITEMS_HEADER = /\b(?:description|particulars|item)\b.*\b(?:amount|total)\b/i;
 
@@ -11,9 +11,11 @@ const money = (n) => (Math.round(n * 100) / 100).toLocaleString("en-US", { minim
 const close = (a, b) => Math.abs(a - b) <= Math.max(1, Math.abs(b) * 0.005);
 
 const amountAt = (line) => {
+    // "Sub Total : 1421": after a known label, a bare whole number is the amount
+    const labelled = SUBTOTAL.test(line) || CHARGE.test(line);
     const m = line.match(MONEY_END);
     // a bare whole number with no currency mark could be an ID or a count
-    if (!m || (!/[$\u20B9\u20AC\u00A3.,]|rs|inr|usd/i.test(m[0]) && !/\s{2,}-?\d+$/.test(line))) return null;
+    if (!m || (!labelled && !/[$\u20B9\u20AC\u00A3.,]|rs|inr|usd/i.test(m[0]) && !/\s{2,}-?\d+$/.test(line))) return null;
     const value = Number(m[1].replace(/,/g, ""));
     return Number.isFinite(value) ? value : null;
 };
@@ -42,7 +44,7 @@ export const mathCheck = ({ text, totalAmount }) => {
 
     // Tax is charged on the subtotal, sometimes after a discount or with shipping added
     const discount = charges.filter((c) => c.value < 0).reduce((a, c) => a + c.value, 0);
-    const shipping = charges.filter((c) => /shipping|freight|delivery|handling/i.test(c.kind)).reduce((a, c) => a + c.value, 0);
+    const shipping = charges.filter((c) => /shipping|s\s?&\s?h|freight|delivery|handling/i.test(c.kind)).reduce((a, c) => a + c.value, 0);
     for (const c of charges.filter((c) => TAX.test(c.kind) && c.rate !== null)) {
         const bases = [subtotal, subtotal + discount, subtotal + shipping, subtotal + discount + shipping];
         const expected = (subtotal * c.rate) / 100;

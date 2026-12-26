@@ -96,7 +96,7 @@ const MONTHS =
 const ISO_LIKE = /\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b/;
 const NUMERIC = /\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b/;
 const DAY_MONTH_NAME = new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?[\\s-]+(${MONTHS})\\.?,?[\\s-]+(\\d{2,4})\\b`, "i");
-const MONTH_NAME_DAY = new RegExp(`\\b(${MONTHS})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?[.,]?\\s+(\\d{4})\\b`, "i");
+const MONTH_NAME_DAY = new RegExp(`\\b(${MONTHS})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:[.,]\\s*|\\s+)(\\d{4})\\b`, "i");
 
 const fullYear = (text) => {
     const year = Number(text);
@@ -267,11 +267,14 @@ const normalizeExtras = (extras = [], registry = []) => {
         if (out.length >= MAX_EXTRA_FIELDS) break;
 
         const label = cleanText(extra.label).slice(0, 100);
-        const value = cleanText(extra.rawValue).slice(0, 500);
+        let value = cleanText(extra.rawValue).slice(0, 500);
         if (!label || !value) continue;
 
         const definition = extra.key ? definitions.get(extra.key) : null;
         let confidence = extra.confidence ?? 0.4;
+
+        // An amount is shown as a number: the currency has its own field ("$193.00" -> "193.00")
+        value = value.replace(/^(?:[$\u20AC\u00A3\u20B9]|rs\.?|usd|inr)\s*(?=-?\d[\d,]*(?:\.\d{1,2})?$)/i, "");
 
         if (definition) {
             if (usedKeys.has(definition.key)) continue;

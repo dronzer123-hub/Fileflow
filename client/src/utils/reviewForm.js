@@ -103,3 +103,34 @@ export const showValue = (value) => (value === null || value === undefined || va
 
 const TYPE_MAP = { text: "text", number: "number", date: "date", currency: "currency", boolean: "boolean", string: "text", integer: "number", decimal: "number" };
 export const valueTypeFor = (dataType) => TYPE_MAP[String(dataType ?? "").toLowerCase()] ?? "text";
+
+/* ---------------- line items ---------------- */
+const NUMBER_CELLS = ["quantity", "unitPrice", "amount"];
+
+export const initialItems = (result) =>
+    (result?.lineItems ?? []).map((item, i) => ({
+        rowId: `l${i}`,
+        row: i,
+        description: item.description ?? "",
+        ...Object.fromEntries(NUMBER_CELLS.map((key) => [key, String(item[key] ?? "")])),
+    }));
+
+/** Accepts "1,250.50"; blank means no value. NaN marks something that is not a number. */
+const toNumber = (text) => {
+    const plain = String(text).replace(/,/g, "").trim();
+    return plain === "" ? null : Number(plain);
+};
+
+export const itemsValid = (items) => items.every((item) => NUMBER_CELLS.every((key) => !Number.isNaN(toNumber(item[key]))));
+
+/** The rows to send, without completely empty ones */
+export const buildLineItems = (items) =>
+    items
+        .map(({ row, description, ...cells }) => ({
+            ...(row === undefined ? {} : { row }),
+            description: description.trim(),
+            ...Object.fromEntries(NUMBER_CELLS.map((key) => [key, toNumber(cells[key])])),
+        }))
+        .filter((item) => item.description || NUMBER_CELLS.some((key) => item[key] !== null));
+
+export const itemsChanged = (items, result) => JSON.stringify(buildLineItems(items)) !== JSON.stringify(buildLineItems(initialItems(result)));

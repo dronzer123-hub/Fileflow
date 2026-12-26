@@ -12,7 +12,33 @@ const centre = (box) => (box.y0 + box.y1) / 2;
 
 // A size before a unit with its digits read as letters: "soml" -> "50ml", "1oomm" -> "100mm"
 export const fixUnits = (text) =>
-    text.replace(/\b[0-9sSoO]*[0-9oO](?=(?:ml|mm|mg)\b)/g, (size) => size.replace(/[sS]/g, "5").replace(/[oO]/g, "0"));
+    text.replace(/\b[TIl](?=mil\b)/g, "1").replace(/(?<=\d)mI\b/g, "ml").replace(/(?<=\d ?)1b(?=s?\b)/g, "lb").replace(/\b[0-9sSoO]*[0-9oO](?=(?:ml|mm|mg)\b)/g, (size) => size.replace(/[sS]/g, "5").replace(/[oO]/g, "0"));
+
+// Cell borders get read as "|" and hide the gaps between columns: paint them white. Returns the cleaned
+// image and the heights of the horizontal borders, which mark where each row of a ruled table ends.
+const removeRules = async (preparedPath, file) => {
+    const { data, info } = await sharp(preparedPath).greyscale().raw().toBuffer({ resolveWithObject: true });
+    const { width, height, channels } = info;
+    const source = Buffer.from(data);
+    const erase = (count, length, index, minRun, found) => {
+        for (let a = 0; a < count; a++) {
+            let start = 0;
+            for (let b = 0; b <= length; b++) {
+                if (b < length && source[index(a, b)] < 210) continue;
+                if (b - start >= minRun) {
+                    for (let i = start; i < b; i++) data[index(a, i)] = 255;
+                    found?.push(a);
+                }
+                start = b + 1;
+            }
+        }
+    };
+    const rules = [];
+    erase(height, width, (y, x) => (y * width + x) * channels, width * 0.2, rules);
+    erase(width, height, (x, y) => (y * width + x) * channels, width * 0.05); // taller than any letter
+    await sharp(data, { raw: { width, height, channels } }).png().toFile(file);
+    return rules.filter((y, i) => i === 0 || y - rules[i - 1] > 3);
+};
 
 // Columns are the runs of ink separated by wide vertical strips of white
 const findColumns = async (file, region) => {
@@ -72,30 +98,45 @@ const assignDescriptions = (lines, rows) => {
 export const readTable = async ({ preparedPath, dir, pageNumber, attempt, words }) => {
     try {
         const sameRow = (a, b) => Math.abs(centre(a.bbox) - centre(b.bbox)) < b.bbox.y1 - b.bbox.y0;
-        const total = words.findLast((w) => ROLES.amount.test(w.text) && words.some((o) => sameRow(o, w) && ROLES.description.test(o.text)));
+        const label = (text) => text.replace(/[^\p{L}.#]+$/u, ""); // "TOTAL, $" -> "TOTAL"
+        const total = words.findLast((w) => ROLES.amount.test(label(w.text)) && words.some((o) => sameRow(o, w) && ROLES.description.test(label(o.text))));
         if (!total) return [];
 
         const headers = words.filter((w) => sameRow(w, total));
-        const numbered = headers.some((w) => /^(?:#|no\.?|s\.?no\.?)$/i.test(w.text));
+        const numberHeader = headers.find((w) => /^(?:#|id|no\.?|s\.?no\.?)$/i.test(label(w.text)));
+        const numbered = Boolean(numberHeader);
         const { width, height } = await sharp(preparedPath).metadata();
         const top = Math.max(...headers.map((w) => w.bbox.y1)) + 2;
         const footer = words.find((w) => w.bbox.y0 > top + 10 && FOOTER.test(w.text));
         const bottom = footer ? footer.bbox.y0 - 2 : height;
-        const columns = await findColumns(preparedPath, { left: 0, top, width, height: bottom - top });
+        const cleanPath = path.join(dir, `norules-${pageNumber}.png`);
+        const rules = await removeRules(preparedPath, cleanPath);
+        const columns = await findColumns(cleanPath, { left: 0, top, width, height: bottom - top });
 
-        const cells = {};
+        const found = new Map(); // role -> its column and heading
         for (const [role, pattern] of Object.entries(ROLES)) {
             // "Net price ... Gross worth": the amount column is the rightmost one that matches
-            const header = headers.filter((w) => pattern.test(w.text)).sort((a, b) => a.bbox.x0 - b.bbox.x0).at(role === "amount" ? -1 : 0);
+            const header = headers.filter((w) => pattern.test(label(w.text))).sort((a, b) => a.bbox.x0 - b.bbox.x0).at(role === "amount" ? -1 : 0);
             if (!header) continue;
             const middle = (header.bbox.x0 + header.bbox.x1) / 2;
             const distance = (c) => Math.max(c.x0 - middle, middle - c.x1, 0);
             const column = [...columns].sort((a, b) => distance(a) - distance(b))[0];
             if (!column) return [];
+            found.set(role, { column, header });
+        }
+        // A short heading is easily misread ("Qty" -> "ay"), so also read the columns left between the
+        // description and the amount, and tell them apart by what is in them
+        if (found.has("description") && found.has("amount") && !(found.has("quantity") && found.has("price"))) {
+            const taken = [...found.values()].map((f) => f.column);
+            columns.filter((c) => !taken.includes(c) && c.x0 > found.get("description").column.x1 && c.x1 < found.get("amount").column.x0)
+                .forEach((column, i) => found.set(`spare${i}`, { column }));
+        }
 
+        const cells = {};
+        for (const [role, { column, header }] of found) {
             const left = Math.max(0, column.x0 - 10);
             const file = path.join(dir, `col-${pageNumber}-${role}.png`);
-            await sharp(preparedPath)
+            await sharp(cleanPath)
                 .extract({ left, top, width: Math.min(width, column.x1 + 11) - left, height: bottom - top })
                 .extend({ top: 10, bottom: 10, left: 20, right: 20, background: "#ffffff" })
                 .toFile(file);
@@ -103,17 +144,29 @@ export const readTable = async ({ preparedPath, dir, pageNumber, attempt, words 
             const read = await recognizeImage({ imagePath: file, attempt, includeBoxes: true, pageSegMode: 6, rotate: false });
             // words -> lines, by height
             const lines = [];
-            // Row numbers sit left of the "Description" heading and are often misread ("1" -> "a all"): skip them
+            // Row numbers are often misread ("1" -> "a all"): skip short words that are nearer the number heading
+            // than the "Description" heading. Text can start left of its heading (the "5" of "5 each").
             const inNumberColumn = (word) => role === "description" && numbered && word.text.length <= 4 &&
-                left + (word.bbox.x0 + word.bbox.x1) / 2 - 20 < header.bbox.x0 - 8;
+                left + (word.bbox.x0 + word.bbox.x1) / 2 - 20 < (numberHeader.bbox.x1 + header.bbox.x0) / 2;
             // a ruled line or shading edge is sometimes read as one very wide "word"
             const isNoise = ({ text, bbox }) => bbox.x1 - bbox.x0 > text.length * (bbox.y1 - bbox.y0) * 3;
-            for (const word of read.words.filter((w) => !inNumberColumn(w) && !isNoise(w))) {
+            // dirt and anti-aliasing are read as marks ("7.", ":", "-") a few pixels wide and tall
+            const heights = read.words.map((w) => w.bbox.y1 - w.bbox.y0).sort((a, b) => a - b);
+            const textHeight = heights[Math.floor(heights.length / 2)] ?? 0;
+            const isSpeck = ({ bbox }) => bbox.x1 - bbox.x0 < textHeight * 0.3 && bbox.y1 - bbox.y0 < textHeight * 0.3;
+            for (const word of read.words.filter((w) => !inNumberColumn(w) && !isNoise(w) && !isSpeck(w))) {
                 const last = lines[lines.length - 1];
                 if (last && Math.abs(centre(word.bbox) - last.y) < (word.bbox.y1 - word.bbox.y0) * 0.8) last.text += ` ${word.text}`;
                 else lines.push({ y: centre(word.bbox), text: word.text });
             }
             cells[role] = lines;
+        }
+
+        for (const [role, lines] of Object.entries(cells)) {
+            if (!role.startsWith("spare") || lines.length < 2) continue;
+            const all = (pattern) => lines.every((line) => pattern.test(line.text.trim()));
+            if (all(/^\d{1,4}$/)) cells.quantity ??= lines;
+            else if (all(/^[$\u20ac\u00a3\u20b9]?\s?\d[\d,]*\.\d{2}$/)) cells.price ??= lines;
         }
 
         // one row per amount; every other cell joins the row nearest to it in height
@@ -135,7 +188,14 @@ export const readTable = async ({ preparedPath, dir, pageNumber, attempt, words 
                 if (Math.abs(row.y - line.y) < spacing / 2) row[key] = toAmount(line.text);
             }
         }
-        assignDescriptions(cells.description, rows);
+        // In a ruled table the borders say which row a line is in (y is measured in the padded crop)
+        const band = (y) => rules.filter((rule) => rule < y + top - 10).length;
+        const bands = rows.map((row) => band(row.y));
+        if (new Set(bands).size === rows.length && bands.slice(1).every((b, i) => rules[b - 1] > rows[i].y + top - 10)) {
+            for (const line of cells.description) rows[bands.indexOf(band(line.y))]?.parts.push(line.text);
+        } else assignDescriptions(cells.description, rows);
+        // If "Subtotal" was not read, tax and charge lines look like rows. They have no item and no quantity.
+        while (rows.length && !rows.at(-1).parts.length && rows.at(-1).quantity === null) rows.pop();
         // With a "#" column, drop the row number that was read along with the description
         return rows.map(({ parts, y, ...row }, i) => {
             const text = parts.filter((part) => !(numbered && part.replace(/[.,]$/, "") === String(i + 1))).join(" ");

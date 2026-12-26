@@ -22,6 +22,8 @@ import { formatDateTime, formatFileSize } from "../utils/formatters.js";
 import { jobError, jobName, jobSize } from "../utils/jobFields.js";
 import NotFoundPage from "./NotFoundPage.jsx";
 
+const HIGHLIGHT_MS = 2000;
+
 /** The registry of known fields, loaded once for the "Add a field" dropdown. A failure only hides that dropdown's options. */
 function useFieldRegistry(enabled) {
     const [registry, setRegistry] = useState([]);
@@ -65,7 +67,15 @@ function JobDetail({ id }) {
     const navigate = useNavigate();
     const { job, result, events, duplicates, math, vendorSuggestion, loading, error, notFound, reload, retryLoad } = useJob(id);
     const [busy, setBusy] = useState(null); // "retry" | "reprocess" | "delete" | "download" | "save"
-    const [shown, setShown] = useState(null); // the field highlighted on the preview
+    const [highlight, setHighlight] = useState(null); // { field } highlighted on the preview
+    const shown = highlight?.field ?? null;
+    // A new object on every click, so clicking the same field again starts the time over
+    const setShown = (field) => setHighlight(field ? { field } : null);
+    useEffect(() => {
+        if (!highlight) return undefined;
+        const timer = setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+        return () => clearTimeout(timer);
+    }, [highlight]);
     const [confirming, setConfirming] = useState(false);
     const [saveError, setSaveError] = useState({ message: null, fields: {} });
     const registry = useFieldRegistry(job?.status === "needs_review");

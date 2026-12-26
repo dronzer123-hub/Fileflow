@@ -47,7 +47,7 @@ export const LABELS = {
     vendorName: {
         strong: [
             "vendor", "vendor name", "supplier", "supplier name", "name of supplier",
-            "seller", "seller name", "sold by", "billed by", "issued by",
+            "seller", "seller name", "sold by", "billed by", "bill from", "billed from", "issued by",
         ],
         // Many invoices print no vendor label at all: the parser also falls back to
         // the first meaningful line of the document (that is logic, so it lives in the parser).
