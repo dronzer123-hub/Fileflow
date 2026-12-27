@@ -21,7 +21,7 @@ Extraction is rule-based and runs on your own machine using Tesseract OCR.
 | Frontend | React, Vite, Tailwind CSS, React Router |
 | API | Node.js, Express, Zod, JWT |
 | Worker and queue | BullMQ, Redis |
-| Database | MongoDB (Mongoose) |
+| Database | MongoDB (Mongoose), BackBlaze |
 | Extraction | tesseract.js, pdf-parse, sharp |
 
 ## How it works
