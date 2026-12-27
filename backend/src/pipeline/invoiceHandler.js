@@ -10,6 +10,7 @@ import { validateInvoice, compareLineItems } from "./validation/validator.js";
 import { computeConfidence, fieldPagesFromLines } from "./validation/confidence.js";
 import { locateFields } from "./locate.js";
 import { learnedVendor } from "../services/vendorMemory.service.js";
+import { handleCsv } from "./csvHandler.js";
 
 const CORE_FIELDS = ["invoiceNumber", "invoiceDate", "vendorName", "totalAmount", "currency"];
 const MIN_TEXT_CHARS = 20; // less than this means nothing readable was found
@@ -43,6 +44,9 @@ export const handleInvoice = async ({ job, log }) => {
         )
     );
 
+    // An Excel file that is a plain table is mapped by its column names, like a CSV
+    if (extracted.table) return handleCsv({ job, log });
+
     const text = extracted.text ?? "";
     if (text.trim().length < MIN_TEXT_CHARS) {
         throw new PermanentJobError("No readable text was found in this file.");
@@ -72,7 +76,7 @@ export const handleInvoice = async ({ job, log }) => {
 
     // Stages 2 and 3: find the fields, then convert them into one common structure.
     // parseInvoice is async (the AI-assisted parser will be), so it must be awaited.
-    const [parsed, parseMs] = await timed(() => parseInvoice({ text, registry, tableRows: extracted.ocr?.tableRows }));
+    const [parsed, parseMs] = await timed(() => parseInvoice({ text, registry, tableRows: extracted.ocr?.tableRows ?? extracted.tableRows }));
     const normalized = normalizeInvoice({ parsed, registry });
 
     // A vendor the user corrected before (same tax ID, or the same wrong reading) is filled in

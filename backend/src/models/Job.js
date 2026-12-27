@@ -100,8 +100,6 @@ jobSchema.index({ owner: 1, fileHash: 1 });
 jobSchema.index({ owner: 1, batchId: 1 }, { sparse: true });
 jobSchema.index({ owner: 1, status: 1 });
 
-jobSchema.index({ owner: 1, status: 1 });
-
 jobSchema.index({ status: 1 });
 
 export { JOB_TYPES, JOB_STATUSES };

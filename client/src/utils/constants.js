@@ -120,5 +120,6 @@ export const ACCEPTED_FILE_TYPES = {
     "image/png": [".png"],
     "image/jpeg": [".jpg", ".jpeg"],
     "text/csv": [".csv"],
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": [".xlsx"],
 };
-export const ACCEPTED_FILE_LABEL = "PDF, PNG, JPG or CSV";
+export const ACCEPTED_FILE_LABEL = "PDF, PNG, JPG, CSV or XLSX";

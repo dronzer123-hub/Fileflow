@@ -2,6 +2,7 @@ import { PermanentJobError } from "../../utils/jobErrors.js";
 import { extractPdfText } from "./pdfTextExtractor.js";
 import { extractWithOcr } from "./ocrExtractor.js";
 import { extractCsv } from "./csvExtractor.js";
+import { extractXlsx } from "./xlsxExtractor.js";
 
 // A page with fewer non-space characters than this is treated as scanned
 const MIN_TEXT_CHARS_PER_PAGE = Number(process.env.MIN_TEXT_CHARS_PER_PAGE) || 50;
@@ -111,6 +112,7 @@ export const extractContent = async ({ filePath, mimeType, jobId, attempt, log }
     if (IMAGE_TYPES.includes(mimeType)) return extractImage({ filePath, jobId, attempt, log });
     if (mimeType === "text/csv") return extractCsvFile({ filePath });
 
-    // .xlsx files are accepted at upload but not supported by any extractor yet
+    if (mimeType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet") return extractXlsx(filePath);
+
     throw new PermanentJobError("This file type cannot be processed yet.");
 };

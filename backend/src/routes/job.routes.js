@@ -1,5 +1,5 @@
 import { Router } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import { authenticate } from "../middleware/auth.js";
 import { uploadSingle, uploadBatch, uploadZip } from "../middleware/upload.js";
 import { LIMITS } from "../config/limits.js";

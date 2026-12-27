@@ -116,11 +116,11 @@ export const handleCsv = async ({ job, log }) => {
     const registry = await getFieldRegistry();
 
     const extracted = await withLocalFile(job.storagePath, (filePath) =>
-        extractContent({ filePath, mimeType: "text/csv", jobId: String(job._id), attempt: job.attempts, log })
+        extractContent({ filePath, mimeType: job.mimeType, jobId: String(job._id), attempt: job.attempts, log })
     );
     const { headers, rows } = extracted.table;
 
-    await recordEvent(job._id, "text_extracted", "CSV file read.", {
+    await recordEvent(job._id, "text_extracted", "Spreadsheet read.", {
         method: "csv", rows: rows.length, columns: headers.length, warnings: extracted.warnings,
     });
 
