@@ -148,7 +148,6 @@ client/src        React app
 
 - OCR can misread small, cramped or low-resolution text, so check flagged values.
 - Unusual invoice layouts may need manual correction.
-- Excel (`.xlsx`) files are accepted at upload but cannot be extracted yet.
 
 ## Author
 
